@@ -1,4 +1,4 @@
-import { ActionIcon, Box, Group, SimpleGrid, Stack, Title } from '@mantine/core'
+import { ActionIcon, Box, Group, SegmentedControl, SimpleGrid, Stack, Title } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { notifications } from '@mantine/notifications'
 import { useRef, useState } from 'react'
@@ -14,6 +14,7 @@ import { Page } from '@shared/ui/page'
 import { copyScreenshotToClipboard } from '@shared/utils/copy-screenshot.util'
 
 import classes from './home.module.css'
+import { FleetOverview } from './fleet-overview'
 import { IProps } from './interfaces'
 import {
     getBandwidthMetrics,
@@ -37,12 +38,34 @@ const AnimatedCard = ({ children, index }: IAnimatedCardProps) => (
     </Box>
 )
 
+const HOME_MODE_KEY = 'rw_custom_home_mode'
+
+function readSavedHomeMode(): 'classic' | 'fleet' {
+    try {
+        const val = window.localStorage.getItem(HOME_MODE_KEY)
+        if (val === 'classic' || val === 'fleet') return val
+    } catch {
+        // ignore storage errors
+    }
+    return 'fleet'
+}
+
 export const HomePage = (props: IProps) => {
     const { t } = useTranslation()
 
     const isMobile = useIsMobile()
     const runtimeRef = useRef<HTMLDivElement>(null)
     const [copying, setCopying] = useState(false)
+    const [homeMode, setHomeMode] = useState<'classic' | 'fleet'>(readSavedHomeMode)
+
+    const updateHomeMode = (mode: 'classic' | 'fleet') => {
+        setHomeMode(mode)
+        try {
+            window.localStorage.setItem(HOME_MODE_KEY, mode)
+        } catch {
+            // ignore
+        }
+    }
 
     const { systemInfo, bandwidthStats, remnawaveHealth } = props
 
@@ -79,9 +102,32 @@ export const HomePage = (props: IProps) => {
     const runtimeSummaryMetrics = getRuntimeSummaryMetrics(remnawaveHealth.runtimeMetrics, t)
     const runtimeProcessMetrics = getRuntimeProcessMetrics(remnawaveHealth.runtimeMetrics)
 
+    if (homeMode === 'fleet') {
+        return (
+            <Page title={t('constants.home')}>
+                <FleetOverview
+                    bandwidthStats={bandwidthStats}
+                    onSwitchClassic={() => updateHomeMode('classic')}
+                    systemInfo={systemInfo}
+                />
+            </Page>
+        )
+    }
+
     return (
         <Page title={t('constants.home')}>
             <Stack gap="sm">
+                <Group justify="flex-end">
+                    <SegmentedControl
+                        data={[
+                            { label: '总控台', value: 'fleet' },
+                            { label: '原版首页', value: 'classic' }
+                        ]}
+                        onChange={(v) => updateHomeMode(v === 'fleet' ? 'fleet' : 'classic')}
+                        size="xs"
+                        value="classic"
+                    />
+                </Group>
                 {runtimeSummaryMetrics.length > 0 && (
                     <div className={classes.section}>
                         <Title className={classes.title} m="xs" ml={0} order={4}>

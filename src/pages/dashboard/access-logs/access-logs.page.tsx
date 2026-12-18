@@ -18,6 +18,7 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import {
     TbAlertTriangle,
     TbCheck,
@@ -117,13 +118,25 @@ function formatBytes(bytes: number): string {
 }
 
 export function AccessLogsPage() {
+    const [searchParams] = useSearchParams()
     const [statusData, setStatusData] = useState<StatusResponse | null>(null)
     const [summaryData, setSummaryData] = useState<SummaryResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [busyAction, setBusyAction] = useState<string | null>(null)
 
-    const [nodeFilter, setNodeFilter] = useState<string>('all')
-    const [userFilter, setUserFilter] = useState<string>('all')
+    const [nodeFilter, setNodeFilter] = useState<string>(
+        () => searchParams.get('nodeUuid') || 'all'
+    )
+    const [userFilter, setUserFilter] = useState<string>(
+        () => searchParams.get('userId') || 'all'
+    )
+
+    useEffect(() => {
+        const qNode = searchParams.get('nodeUuid')
+        const qUser = searchParams.get('userId')
+        if (qNode) setNodeFilter(qNode)
+        if (qUser) setUserFilter(qUser)
+    }, [searchParams])
     const [limitFilter, setLimitFilter] = useState<string>('2000')
     const [domesticOnly, setDomesticOnly] = useState(false)
     const [autoRefreshSec, setAutoRefreshSec] = useState<string>('15')

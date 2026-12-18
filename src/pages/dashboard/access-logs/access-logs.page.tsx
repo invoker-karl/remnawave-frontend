@@ -47,6 +47,7 @@ interface NodeLogStatus {
     logAccessEnabled: boolean
     logAccessPath: string
     logBytes: number
+    logCapMb?: number
     logLines: number
     name: string
     profileName: string | null
@@ -292,7 +293,7 @@ export function AccessLogsPage() {
                         </Button>
                     </Group>
                 }
-                description="仅在排查国内分流漏网或异常请求时按需开启；排查结束请点击「全部关闭并清空」以免占用 HK2 小容量系统盘。"
+                description="支持常开记录，后台每 10 分钟自动原位裁剪（大盘节点上限 100 MB保留最近 60 MB；HK2 等小盘节点上限 30 MB 保留最近 18 MB），防止撑爆系统盘。"
                 icon={<TbFileAnalytics size={24} />}
                 title="排障日志"
             />
@@ -401,7 +402,8 @@ export function AccessLogsPage() {
                                 <Group gap="xs" justify="space-between" mt={8} wrap="wrap">
                                     <Group gap={6}>
                                         <Badge color="blue" size="xs" variant="light">
-                                            日志 {formatBytes(node.logBytes)} · {node.logLines} 行
+                                            日志 {formatBytes(node.logBytes)} / 上限{' '}
+                                            {node.logCapMb ?? 100} MB · {node.logLines} 行
                                         </Badge>
                                         {node.diskAvailMb !== null ? (
                                             <Badge

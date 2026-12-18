@@ -61,6 +61,7 @@ interface MonitorNode {
     error: string | null
     isConnected: boolean
     logAccessEnabled?: boolean
+    logCapMb?: number
     memPct: number
     memTotalMb: number
     memUsedMb: number
@@ -100,6 +101,7 @@ interface UserRow {
     status: string
     trafficLimitBytes: number
     userTraffic?: {
+        lastConnectedNodeUuid?: null | string
         onlineAt?: null | string
         usedTrafficBytes?: number
     }
@@ -283,6 +285,12 @@ export function FleetOverview({
     const logEnabledCount =
         summary?.logEnabledNodes ?? nodes.filter((n) => n.logAccessEnabled).length
 
+    const nodeByUuid = useMemo(() => {
+        const m = new Map<string, MonitorNode>()
+        for (const n of nodes) m.set(n.uuid, n)
+        return m
+    }, [nodes])
+
     const sortedUsers = useMemo(() => {
         const list = [...users]
         if (userSort === 'traffic') {
@@ -418,7 +426,7 @@ export function FleetOverview({
                             )}
                             {logEnabledCount > 0 && (
                                 <Badge color="yellow" size="sm" variant="light">
-                                    {logEnabledCount} 台节点 Xray 访问日志记录中
+                                    {logEnabledCount} 台节点常开记录中（大盘上限 100MB / 小盘 30MB 自动裁剪）
                                 </Badge>
                             )}
                         </Group>
@@ -710,6 +718,7 @@ export function FleetOverview({
                                     <Table.Tr>
                                         <Table.Th>用户</Table.Th>
                                         <Table.Th>已用流量</Table.Th>
+                                        <Table.Th>在用节点</Table.Th>
                                         <Table.Th>最近活跃</Table.Th>
                                         <Table.Th ta="right">排障</Table.Th>
                                     </Table.Tr>
@@ -727,6 +736,9 @@ export function FleetOverview({
                                                   )
                                         const rel = formatRelativeOnline(u.userTraffic?.onlineAt)
                                         const isDisabled = u.status === 'DISABLED'
+                                        const activeNode = u.userTraffic?.lastConnectedNodeUuid
+                                            ? nodeByUuid.get(u.userTraffic.lastConnectedNodeUuid)
+                                            : undefined
                                         return (
                                             <Table.Tr key={u.id}>
                                                 <Table.Td>
@@ -761,7 +773,7 @@ export function FleetOverview({
                                                         )}
                                                     </Group>
                                                 </Table.Td>
-                                                <Table.Td style={{ minWidth: 140 }}>
+                                                <Table.Td style={{ minWidth: 130 }}>
                                                     <Group justify="space-between" gap={6}>
                                                         <Text ff="monospace" fw={600} size="xs">
                                                             {formatBytes(used)}
@@ -780,6 +792,42 @@ export function FleetOverview({
                                                         size={4}
                                                         value={pct}
                                                     />
+                                                </Table.Td>
+                                                <Table.Td>
+                                                    {activeNode ? (
+                                                        <Tooltip
+                                                            label={
+                                                                rel.isNow
+                                                                    ? '当前正在使用，点击查日志'
+                                                                    : '上次使用节点，点击查日志'
+                                                            }
+                                                        >
+                                                            <Badge
+                                                                color={rel.isNow ? 'teal' : 'gray'}
+                                                                onClick={() =>
+                                                                    navigate(
+                                                                        `${ROUTES.DASHBOARD.TOOLS.ACCESS_LOGS}?userId=${u.id}&nodeUuid=${activeNode.uuid}`
+                                                                    )
+                                                                }
+                                                                size="xs"
+                                                                style={{ cursor: 'pointer' }}
+                                                                variant="light"
+                                                            >
+                                                                <Group gap={4} wrap="nowrap">
+                                                                    <CountryFlag
+                                                                        countryCode={
+                                                                            activeNode.countryCode
+                                                                        }
+                                                                    />
+                                                                    <span>{activeNode.name}</span>
+                                                                </Group>
+                                                            </Badge>
+                                                        </Tooltip>
+                                                    ) : (
+                                                        <Text c="dimmed" size="xs">
+                                                            -
+                                                        </Text>
+                                                    )}
                                                 </Table.Td>
                                                 <Table.Td>
                                                     {rel.isNow ? (

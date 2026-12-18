@@ -196,7 +196,8 @@ const AUDIT_LABELS: Record<string, { color: string; label: string }> = {
     collect_now: { label: '手动采集监控', color: 'cyan' },
     restart_node_container: { label: '重启节点容器', color: 'orange' },
     disable_user: { label: '禁用用户', color: 'red' },
-    enable_user: { label: '恢复用户', color: 'teal' }
+    enable_user: { label: '恢复用户', color: 'teal' },
+    auto_trim_log: { label: '日志自动裁剪', color: 'teal' }
 }
 
 function BandwidthChart({ points }: { points: BandwidthPoint[] }) {

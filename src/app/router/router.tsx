@@ -18,6 +18,7 @@ import { QuickOpenPage } from '@pages/dashboard/quick-open'
 import { RemnawaveSettingsConnector } from '@pages/dashboard/remnawave-settings/connectors'
 import { ResponseRulesPageConnector } from '@pages/dashboard/response-rules/connectors/response-rules.page.connector'
 import { SessionsExplorerPageConnector } from '@pages/dashboard/sessions-explorer/ui/connectors/sessions-explorer.page.connector'
+import { AccessLogsPage } from '@pages/dashboard/access-logs/access-logs.page'
 import { SrhInspectorPageConnector } from '@pages/dashboard/srh-inspector/ui/connectors'
 import { StatisticNodesConnector } from '@pages/dashboard/statistic-nodes/connectors'
 import { SubpageConfigBasePageConnector } from '@pages/dashboard/subpage-config/ui/connectors/subpage-config-base-page.connector'
@@ -145,6 +146,10 @@ const router = createBrowserRouter(
                         <Route
                             element={<SessionsExplorerPageConnector />}
                             path={ROUTES.DASHBOARD.TOOLS.SESSIONS_EXPLORER}
+                        />
+                        <Route
+                            element={<AccessLogsPage />}
+                            path={ROUTES.DASHBOARD.TOOLS.ACCESS_LOGS}
                         />
                         <Route
                             element={<HttpStatsPageConnector />}

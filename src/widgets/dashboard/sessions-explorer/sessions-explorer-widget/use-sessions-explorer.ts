@@ -1,6 +1,7 @@
 import { ConnectionsByNodeResultCommand, GetNodesCommand } from '@remnawave/backend-contract'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { instance } from '@shared/api/axios'
 import { useConnectionsByNodeResultMutation, useConnectionsByNode } from '@shared/api/hooks'
 
 type NodeType = GetNodesCommand.Response['response'][number]
@@ -17,11 +18,20 @@ export interface AggregatedUserNode {
     nodeUuid: string
 }
 
+export interface ExplorerUserInfo {
+    onlineAt: string | null
+    status: string
+    trafficLimitBytes: number
+    usedTrafficBytes: number
+    username: string
+}
+
 export interface AggregatedUser {
     nodes: AggregatedUserNode[]
     totalIps: number
     uniqueIps: number
     userId: number
+    userInfo?: ExplorerUserInfo
 }
 
 export interface ExplorerStats {
@@ -100,17 +110,23 @@ interface NodeResult {
     users: Array<{ ips: NodeIpEntry[]; userId: number }>
 }
 
-function aggregateResults(results: NodeResult[]) {
-    const userMap = new Map<number, AggregatedUser>()
+function aggregateResults(results: NodeResult[], userMap: Record<number, ExplorerUserInfo>) {
+    const userMapAgg = new Map<number, AggregatedUser>()
     const globalIpSet = new Set<string>()
     let totalIpCount = 0
 
     for (const nr of results) {
         for (const u of nr.users) {
-            let agg = userMap.get(u.userId)
+            let agg = userMapAgg.get(u.userId)
             if (!agg) {
-                agg = { userId: u.userId, totalIps: 0, uniqueIps: 0, nodes: [] }
-                userMap.set(u.userId, agg)
+                agg = {
+                    userId: u.userId,
+                    userInfo: userMap[u.userId],
+                    totalIps: 0,
+                    uniqueIps: 0,
+                    nodes: []
+                }
+                userMapAgg.set(u.userId, agg)
             }
             agg.nodes.push({
                 nodeUuid: nr.nodeUuid,
@@ -126,7 +142,7 @@ function aggregateResults(results: NodeResult[]) {
         }
     }
 
-    for (const agg of userMap.values()) {
+    for (const agg of userMapAgg.values()) {
         const s = new Set<string>()
         for (const n of agg.nodes) {
             for (const ip of n.ips) {
@@ -136,9 +152,39 @@ function aggregateResults(results: NodeResult[]) {
         agg.uniqueIps = s.size
     }
 
-    const sorted = [...userMap.values()].sort((a, b) => b.uniqueIps - a.uniqueIps)
+    const sorted = [...userMapAgg.values()].sort((a, b) => b.uniqueIps - a.uniqueIps)
 
     return { sorted, totalIpCount, uniqueIpCount: globalIpSet.size }
+}
+
+async function fetchUsersInfoMap(signal: AbortSignal): Promise<Record<number, ExplorerUserInfo>> {
+    try {
+        const resp = await instance.get<{
+            response?: {
+                users?: Array<{
+                    id: number
+                    status?: string
+                    trafficLimitBytes?: number
+                    userTraffic?: { onlineAt?: string | null; usedTrafficBytes?: number }
+                    username: string
+                }>
+            }
+        }>('/api/users', { params: { size: 500 }, signal })
+        const list = resp.data?.response?.users ?? []
+        const out: Record<number, ExplorerUserInfo> = {}
+        for (const u of list) {
+            out[u.id] = {
+                username: u.username,
+                status: u.status ?? 'ACTIVE',
+                trafficLimitBytes: Number(u.trafficLimitBytes ?? 0),
+                usedTrafficBytes: Number(u.userTraffic?.usedTrafficBytes ?? 0),
+                onlineAt: u.userTraffic?.onlineAt ?? null
+            }
+        }
+        return out
+    } catch {
+        return {}
+    }
 }
 
 export function useSessionsExplorer(nodes: NodeType[] | undefined) {
@@ -151,16 +197,24 @@ export function useSessionsExplorer(nodes: NodeType[] | undefined) {
     })
     const [aggregatedUsers, setAggregatedUsers] = useState<AggregatedUser[]>([])
     const [stats, setStats] = useState<ExplorerStats | null>(null)
+    const [isRefreshing, setIsRefreshing] = useState(false)
+    const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
 
     const { mutateAsync: createNodeJob } = useConnectionsByNode()
     const { mutateAsync: connectionsByNodeResult } = useConnectionsByNodeResultMutation()
 
     const abortRef = useRef<AbortController | null>(null)
     const nodesRef = useRef(nodes)
+    const userMapRef = useRef<Record<number, ExplorerUserInfo>>({})
+    const phaseRef = useRef<ExplorerPhase>(phase)
 
     useEffect(() => {
         nodesRef.current = nodes
     }, [nodes])
+
+    useEffect(() => {
+        phaseRef.current = phase
+    }, [phase])
 
     useEffect(() => {
         return () => {
@@ -170,9 +224,11 @@ export function useSessionsExplorer(nodes: NodeType[] | undefined) {
 
     const onlineNodes = nodes?.filter((n) => n.isConnected && !n.isDisabled) ?? []
 
-    const start = async () => {
+    const start = useCallback(async (options?: { silent?: boolean }) => {
         const targetNodes = nodesRef.current?.filter((n) => n.isConnected && !n.isDisabled) ?? []
         if (targetNodes.length === 0) return
+
+        const silent = Boolean(options?.silent && phaseRef.current === 'completed')
 
         abortRef.current?.abort()
         const ac = new AbortController()
@@ -180,10 +236,14 @@ export function useSessionsExplorer(nodes: NodeType[] | undefined) {
         const { signal } = ac
 
         const total = targetNodes.length
-        setPhase('running')
-        setProgress({ completed: 0, failed: 0, total, activeNodes: [] })
-        setAggregatedUsers([])
-        setStats(null)
+        if (silent) {
+            setIsRefreshing(true)
+        } else {
+            setPhase('running')
+            setProgress({ completed: 0, failed: 0, total, activeNodes: [] })
+            setAggregatedUsers([])
+            setStats(null)
+        }
 
         const results: NodeResult[] = []
         let completed = 0
@@ -191,6 +251,7 @@ export function useSessionsExplorer(nodes: NodeType[] | undefined) {
         const activeNodesMap = new Map<string, ActiveNodeInfo>()
 
         const syncProgress = () => {
+            if (silent) return
             setProgress({
                 completed,
                 failed,
@@ -248,11 +309,24 @@ export function useSessionsExplorer(nodes: NodeType[] | undefined) {
         }
 
         try {
+            const usersPromise = fetchUsersInfoMap(signal)
             await runWithConcurrency(targetNodes, processNode, MAX_CONCURRENT, signal)
+            const fetchedUserMap = await usersPromise
 
             if (signal.aborted) return
+            if (Object.keys(fetchedUserMap).length > 0) {
+                userMapRef.current = fetchedUserMap
+            }
 
-            const { sorted, totalIpCount, uniqueIpCount } = aggregateResults(results)
+            if (silent && failed === total) {
+                setIsRefreshing(false)
+                return
+            }
+
+            const { sorted, totalIpCount, uniqueIpCount } = aggregateResults(
+                results,
+                userMapRef.current
+            )
 
             setAggregatedUsers(sorted)
             setStats({
@@ -262,21 +336,38 @@ export function useSessionsExplorer(nodes: NodeType[] | undefined) {
                 nodesScanned: completed,
                 nodesFailed: failed
             })
+            setLastUpdatedAt(Date.now())
             setPhase(failed === total ? 'failed' : 'completed')
         } catch (err: unknown) {
             if (isAbortError(err)) return
-            setPhase('failed')
+            if (!silent) {
+                setPhase('failed')
+            }
+        } finally {
+            setIsRefreshing(false)
         }
-    }
+    }, [connectionsByNodeResult, createNodeJob])
 
-    const reset = () => {
+    const reset = useCallback(() => {
         abortRef.current?.abort()
         abortRef.current = null
+        setIsRefreshing(false)
+        setLastUpdatedAt(null)
         setPhase('idle')
         setProgress({ completed: 0, failed: 0, total: 0, activeNodes: [] })
         setAggregatedUsers([])
         setStats(null)
-    }
+    }, [])
 
-    return { phase, progress, aggregatedUsers, stats, onlineNodes, start, reset }
+    return {
+        phase,
+        progress,
+        aggregatedUsers,
+        stats,
+        onlineNodes,
+        isRefreshing,
+        lastUpdatedAt,
+        start,
+        reset
+    }
 }

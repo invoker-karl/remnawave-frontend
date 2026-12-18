@@ -1,8 +1,11 @@
-import { Menu, Menubar } from '@mantine/core'
+import { Button, Menu, Menubar, Tooltip } from '@mantine/core'
 import clsx from 'clsx'
 import { ElementType, Fragment } from 'react'
 import { PiCaretDownBold } from 'react-icons/pi'
+import { TbLayoutSidebarLeftCollapse, TbLayoutSidebarLeftExpand } from 'react-icons/tb'
 import { Link, matchPath, useLocation, useNavigate } from 'react-router'
+
+import { useSimpleMenuMode } from '@shared/hooks'
 
 import { useDesktopMenuSections } from '../menu-sections/desktop-menu-sections'
 import classes from './desktop-navigation.module.css'
@@ -24,6 +27,7 @@ export const DesktopNavigation = () => {
     const { pathname } = useLocation()
     const navigate = useNavigate()
     const menu = useDesktopMenuSections()
+    const [simpleMode, toggleSimpleMode] = useSimpleMenuMode()
 
     return (
         <Menubar className={classes.navBar} trigger="hover">
@@ -126,6 +130,25 @@ export const DesktopNavigation = () => {
                     </Menubar.Menu>
                 )
             })}
+
+            <Tooltip label={simpleMode ? '点击展开完整菜单（新增节点/模板时可用）' : '点击切回精简菜单'}>
+                <Button
+                    color={simpleMode ? 'teal' : 'gray'}
+                    leftSection={
+                        simpleMode ? (
+                            <TbLayoutSidebarLeftExpand size={14} />
+                        ) : (
+                            <TbLayoutSidebarLeftCollapse size={14} />
+                        )
+                    }
+                    ml="xs"
+                    onClick={toggleSimpleMode}
+                    size="compact-xs"
+                    variant="subtle"
+                >
+                    {simpleMode ? '精简菜单' : '完整菜单'}
+                </Button>
+            </Tooltip>
         </Menubar>
     )
 }

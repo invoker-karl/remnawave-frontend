@@ -15,6 +15,7 @@ import {
     TbCirclesRelation,
     TbCreditCard,
     TbDeviceAnalytics,
+    TbFileAnalytics,
     TbFlame,
     TbFolder,
     TbHexagon,
@@ -26,6 +27,7 @@ import {
 } from 'react-icons/tb'
 
 import { ROUTES } from '@shared/constants'
+import { useSimpleMenuMode } from '@shared/hooks'
 import { Logo } from '@shared/ui'
 import { MihomoLogo, SingboxLogo, StashLogo, XrayLogo } from '@shared/ui/logos'
 
@@ -33,6 +35,7 @@ import { MenuItem } from './interfaces'
 
 export const useMobileMenuSections = (): MenuItem[] => {
     const { t } = useTranslation()
+    const [simpleMode] = useSimpleMenuMode()
 
     const menuSections: MenuItem[] = [
         {
@@ -235,6 +238,12 @@ export const useMobileMenuSections = (): MenuItem[] => {
                     id: 'sessions-explorer'
                 },
                 {
+                    name: '排障日志',
+                    href: ROUTES.DASHBOARD.TOOLS.ACCESS_LOGS,
+                    icon: TbFileAnalytics,
+                    id: 'access-logs'
+                },
+                {
                     name: t('constants.http-stats'),
                     href: ROUTES.DASHBOARD.TOOLS.HTTP_STATS,
                     icon: TbApi,
@@ -250,5 +259,40 @@ export const useMobileMenuSections = (): MenuItem[] => {
         }
     ]
 
+    if (!simpleMode) {
+        return menuSections
+    }
+
     return menuSections
+        .filter((group) => group.id === 'overview' || group.id === 'management' || group.id === 'tools')
+        .map((group) => {
+            if (group.id === 'management') {
+                return {
+                    ...group,
+                    section: group.section
+                        .filter((item) => item.id === 'users' || item.id === 'nodes')
+                        .map((item) =>
+                            item.id === 'nodes' && item.dropdownItems
+                                ? {
+                                      ...item,
+                                      dropdownItems: item.dropdownItems.filter((sub) =>
+                                          ['management', 'nodes-statistics', 'nodes-metrics'].includes(
+                                              sub.id
+                                          )
+                                      )
+                                  }
+                                : item
+                        )
+                }
+            }
+            if (group.id === 'tools') {
+                return {
+                    ...group,
+                    section: group.section.filter(
+                        (item) => item.id === 'sessions-explorer' || item.id === 'access-logs'
+                    )
+                }
+            }
+            return group
+        })
 }

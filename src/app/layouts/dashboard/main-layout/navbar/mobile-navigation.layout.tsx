@@ -1,6 +1,9 @@
-import { Box, Divider, NavLink, Stack, Title } from '@mantine/core'
+import { Box, Button, Divider, NavLink, Stack, Title } from '@mantine/core'
 import { PiArrowRight } from 'react-icons/pi'
+import { TbLayoutSidebarLeftCollapse, TbLayoutSidebarLeftExpand } from 'react-icons/tb'
 import { NavLink as RouterLink, useLocation } from 'react-router'
+
+import { useSimpleMenuMode } from '@shared/hooks'
 
 import { useMobileMenuSections } from '../menu-sections/mobile-menu-sections'
 import classes from './mobile-navigation.module.css'
@@ -12,6 +15,7 @@ interface IProps {
 export const MobileNavigation = (props: IProps) => {
     const { onClose } = props
     const { pathname } = useLocation()
+    const [simpleMode, toggleSimpleMode] = useSimpleMenuMode()
 
     const menu = useMobileMenuSections()
 
@@ -76,6 +80,24 @@ export const MobileNavigation = (props: IProps) => {
                     </Stack>
                 </Box>
             ))}
+
+            <Divider color="gray" opacity={0.25} variant="dashed" />
+            <Button
+                color={simpleMode ? 'teal' : 'gray'}
+                fullWidth
+                leftSection={
+                    simpleMode ? (
+                        <TbLayoutSidebarLeftExpand size={16} />
+                    ) : (
+                        <TbLayoutSidebarLeftCollapse size={16} />
+                    )
+                }
+                onClick={toggleSimpleMode}
+                size="xs"
+                variant="light"
+            >
+                {simpleMode ? '当前：精简菜单（展开全部）' : '当前：完整菜单（切回精简）'}
+            </Button>
         </Stack>
     )
 }

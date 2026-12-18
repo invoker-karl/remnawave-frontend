@@ -1,6 +1,7 @@
 export { useAuth } from './use-auth'
 export { useDrawerStickyOffset } from './use-drawer-sticky-offset'
 export { useIsMobile } from './use-is-mobile'
+export { useSimpleMenuMode } from './use-simple-menu-mode'
 export { useModalEscapeGuard } from './use-modal-escape-guard'
 export { usePreventBackNavigation } from './use-prevent-back-navigation'
 export { usePreventTableBackScroll } from './use-prevent-table-back-scroll'

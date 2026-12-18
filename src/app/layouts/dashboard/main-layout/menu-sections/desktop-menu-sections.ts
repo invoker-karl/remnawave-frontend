@@ -9,6 +9,7 @@ import {
     TbCirclesRelation,
     TbCreditCard,
     TbDeviceAnalytics,
+    TbFileAnalytics,
     TbFlame,
     TbFolder,
     TbHexagon,
@@ -22,6 +23,7 @@ import {
 } from 'react-icons/tb'
 
 import { ROUTES } from '@shared/constants'
+import { useSimpleMenuMode } from '@shared/hooks'
 import { Logo } from '@shared/ui'
 import { MihomoLogo, SingboxLogo, StashLogo, XrayLogo } from '@shared/ui/logos'
 
@@ -29,9 +31,10 @@ import { MenuItem } from './interfaces'
 
 export const useDesktopMenuSections = (): MenuItem[] => {
     const { t } = useTranslation()
+    const [simpleMode] = useSimpleMenuMode()
 
-    return useMemo<MenuItem[]>(
-        () => [
+    return useMemo<MenuItem[]>(() => {
+        const allSections: MenuItem[] = [
             {
                 header: t('constants.home'),
                 id: 'home',
@@ -234,6 +237,12 @@ export const useDesktopMenuSections = (): MenuItem[] => {
                         id: 'sessions-explorer'
                     },
                     {
+                        name: '排障日志',
+                        href: ROUTES.DASHBOARD.TOOLS.ACCESS_LOGS,
+                        icon: TbFileAnalytics,
+                        id: 'access-logs'
+                    },
+                    {
                         name: t('constants.http-stats'),
                         href: ROUTES.DASHBOARD.TOOLS.HTTP_STATS,
                         icon: TbApi,
@@ -260,7 +269,40 @@ export const useDesktopMenuSections = (): MenuItem[] => {
                     }
                 ]
             }
-        ],
-        [t]
-    )
+        ]
+
+        if (!simpleMode) {
+            return allSections
+        }
+
+        return allSections
+            .filter((group) => Boolean(group.id && ['home', 'users', 'nodes', 'tools'].includes(group.id)))
+            .map((group) => {
+                if (group.id === 'users') {
+                    return {
+                        ...group,
+                        section: group.section.filter((item) => item.id === 'users')
+                    }
+                }
+                if (group.id === 'nodes') {
+                    return {
+                        ...group,
+                        section: group.section.filter((item) =>
+                            ['nodes-management', 'nodes-statistics', 'nodes-metrics'].includes(
+                                item.id
+                            )
+                        )
+                    }
+                }
+                if (group.id === 'tools') {
+                    return {
+                        ...group,
+                        section: group.section.filter(
+                            (item) => item.id === 'sessions-explorer' || item.id === 'access-logs'
+                        )
+                    }
+                }
+                return group
+            })
+    }, [t, simpleMode])
 }

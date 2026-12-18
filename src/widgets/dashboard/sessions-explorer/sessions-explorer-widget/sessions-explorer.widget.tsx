@@ -5,6 +5,8 @@ import {
     Button,
     Center,
     Group,
+    Loader,
+    Select,
     SimpleGrid,
     Stack,
     Text,
@@ -14,7 +16,7 @@ import {
     Transition
 } from '@mantine/core'
 import { useDebouncedValue, useWindowScroll } from '@mantine/hooks'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PiEmptyDuotone } from 'react-icons/pi'
 import {
@@ -45,24 +47,78 @@ import { SessionsExplorerIdle } from './sessions-explorer-idle'
 import { SessionsExplorerProgress } from './sessions-explorer-progress'
 import { useSessionsExplorer } from './use-sessions-explorer'
 
+const INTERVAL_STORAGE_KEY = 'rw_custom_sessions_interval'
+
+function readSavedInterval(): string {
+    try {
+        const val = window.localStorage.getItem(INTERVAL_STORAGE_KEY)
+        if (val && ['0', '15', '30', '60'].includes(val)) return val
+    } catch {
+        // ignore storage errors
+    }
+    return '30'
+}
+
 export function SessionsExplorerWidget() {
     const { t } = useTranslation()
 
     const { data: nodes } = useGetNodes()
-    const { phase, progress, aggregatedUsers, stats, onlineNodes, start, reset } =
-        useSessionsExplorer(nodes)
+    const {
+        phase,
+        progress,
+        aggregatedUsers,
+        stats,
+        onlineNodes,
+        isRefreshing,
+        lastUpdatedAt,
+        start,
+        reset
+    } = useSessionsExplorer(nodes)
 
     const [scroll] = useWindowScroll()
     const virtuosoRef = useRef<VirtuosoGridHandle>(null)
+    const autoStartedRef = useRef(false)
 
+    const [refreshSec, setRefreshSec] = useState<string>(readSavedInterval)
     const [ipSearch, setIpSearch] = useState('')
     const [debouncedSearch] = useDebouncedValue(ipSearch, 200)
 
+    useEffect(() => {
+        if (!autoStartedRef.current && onlineNodes.length > 0 && phase === 'idle') {
+            autoStartedRef.current = true
+            void start()
+        }
+    }, [onlineNodes.length, phase, start])
+
+    useEffect(() => {
+        const sec = Number(refreshSec)
+        if (!sec || sec <= 0 || phase !== 'completed') return
+        const timer = window.setInterval(() => {
+            if (!document.hidden && !isRefreshing) {
+                void start({ silent: true })
+            }
+        }, sec * 1000)
+        return () => window.clearInterval(timer)
+    }, [refreshSec, phase, isRefreshing, start])
+
+    const handleIntervalChange = (val: string | null) => {
+        const next = val || '0'
+        setRefreshSec(next)
+        try {
+            window.localStorage.setItem(INTERVAL_STORAGE_KEY, next)
+        } catch {
+            // ignore
+        }
+    }
+
     const filteredUsers = useMemo(() => {
-        const q = debouncedSearch.trim()
+        const q = debouncedSearch.trim().toLowerCase()
         if (!q) return aggregatedUsers
-        return aggregatedUsers.filter((u) =>
-            u.nodes.some((n) => n.ips.some((ip) => ip.ip.includes(q)))
+        return aggregatedUsers.filter(
+            (u) =>
+                u.userId.toString().includes(q) ||
+                (u.userInfo?.username ?? '').toLowerCase().includes(q) ||
+                u.nodes.some((n) => n.ips.some((ip) => ip.ip.toLowerCase().includes(q)))
         )
     }, [aggregatedUsers, debouncedSearch])
 
@@ -172,7 +228,7 @@ export function SessionsExplorerWidget() {
                     <TextInput
                         leftSection={<TbSearch size={16} />}
                         onChange={(e) => setIpSearch(e.currentTarget.value)}
-                        placeholder={t('sessions-explorer.widget.search-by-ip')}
+                        placeholder="按用户名、用户 ID 或 IP 搜索..."
                         rightSection={
                             ipSearch ? (
                                 <ActionIcon
@@ -235,13 +291,40 @@ export function SessionsExplorerWidget() {
         <>
             <PageHeaderShared
                 actions={
-                    <Group>
+                    <Group gap="xs" wrap="wrap">
+                        {lastUpdatedAt && (
+                            <Badge
+                                color={isRefreshing ? 'cyan' : 'teal'}
+                                leftSection={isRefreshing ? <Loader size={12} /> : undefined}
+                                size="lg"
+                                variant="light"
+                            >
+                                {isRefreshing
+                                    ? '后台刷新中...'
+                                    : `更新于 ${new Date(lastUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false })}`}
+                            </Badge>
+                        )}
+                        <Select
+                            allowDeselect={false}
+                            aria-label="自动刷新间隔"
+                            data={[
+                                { value: '0', label: '自动刷新：关' },
+                                { value: '15', label: '每 15 秒刷新' },
+                                { value: '30', label: '每 30 秒刷新' },
+                                { value: '60', label: '每 60 秒刷新' }
+                            ]}
+                            onChange={handleIntervalChange}
+                            size="xs"
+                            value={refreshSec}
+                            w={135}
+                        />
                         {phase === 'completed' && (
                             <>
                                 <Tooltip label={t('sessions-explorer.widget.restart-scan')}>
                                     <ActionIcon
                                         color="teal"
-                                        onClick={handleStart}
+                                        disabled={isRefreshing}
+                                        onClick={() => start({ silent: true })}
                                         size="input-md"
                                         variant="soft"
                                     >

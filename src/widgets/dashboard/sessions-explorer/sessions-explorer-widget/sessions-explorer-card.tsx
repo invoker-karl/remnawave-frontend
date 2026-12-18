@@ -1,6 +1,6 @@
 import type { AggregatedUser, AggregatedUserNode } from './use-sessions-explorer'
 
-import { ActionIcon, Badge, Box, Group, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Box, Group, Stack, Text, Tooltip } from '@mantine/core'
 import { forwardRef, memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PiUserCircle } from 'react-icons/pi'
@@ -24,6 +24,13 @@ interface IProps {
     ipSearchQuery?: string
     midThreshold: number
     user: AggregatedUser
+}
+
+function formatBytes(bytes: number): string {
+    if (!bytes || bytes <= 0) return '0 B'
+    if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`
+    if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`
+    return `${(bytes / 1024).toFixed(0)} KB`
 }
 
 function getIpCountColor(count: number, mid: number, high: number): string {
@@ -76,58 +83,91 @@ export const SessionsExplorerCard = memo(
             showModal('users_viewUserModal', { userId: user.userId })
         }
 
+        const displayTitle = user.userInfo
+            ? `${user.userInfo.username} (#${user.userId})`
+            : `ID #${user.userId}`
+        const usedStr = user.userInfo ? formatBytes(user.userInfo.usedTrafficBytes) : null
+        const limitStr =
+            user.userInfo && user.userInfo.trafficLimitBytes > 0
+                ? formatBytes(user.userInfo.trafficLimitBytes)
+                : '无限制'
+        const onlineStr = user.userInfo?.onlineAt
+            ? new Date(user.userInfo.onlineAt).toLocaleString('zh-CN', {
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false
+              })
+            : null
+
         return (
             <SectionCard.Root dividerOpacity={0.2} gap={10}>
                 <SectionCard.Section>
-                    <Group gap="xs" justify="space-between" wrap="nowrap">
-                        <BaseOverlayHeader
-                            hideIcon
-                            icon={
-                                <Tooltip label={t('node-active-session.item.widget.view-user')}>
-                                    <ActionIcon
-                                        color="cyan"
-                                        onClick={handleViewUser}
+                    <Stack gap={6}>
+                        <Group gap="xs" justify="space-between" wrap="nowrap">
+                            <BaseOverlayHeader
+                                hideIcon
+                                icon={
+                                    <Tooltip label={t('node-active-session.item.widget.view-user')}>
+                                        <ActionIcon
+                                            color="cyan"
+                                            onClick={handleViewUser}
+                                            size="lg"
+                                            variant="soft"
+                                        >
+                                            <PiUserCircle size={20} />
+                                        </ActionIcon>
+                                    </Tooltip>
+                                }
+                                IconComponent={TbId}
+                                iconVariant="soft"
+                                title={displayTitle}
+                                titleOrder={5}
+                                truncateTitle
+                            />
+
+                            <Group gap="xs" style={{ flexShrink: 0 }} wrap="nowrap">
+                                <Tooltip label={t('sessions-explorer.widget.unique-ips')}>
+                                    <Badge
+                                        color={getIpCountColor(
+                                            user.uniqueIps,
+                                            midThreshold,
+                                            highThreshold
+                                        )}
+                                        leftSection={<TbFingerprint size={16} />}
                                         size="lg"
                                         variant="soft"
                                     >
-                                        <PiUserCircle size={20} />
-                                    </ActionIcon>
+                                        {user.uniqueIps}
+                                    </Badge>
                                 </Tooltip>
-                            }
-                            IconComponent={TbId}
-                            iconVariant="soft"
-                            title={user.userId.toString()}
-                            titleOrder={5}
-                            truncateTitle
-                        />
 
-                        <Group gap="xs" style={{ flexShrink: 0 }} wrap="nowrap">
-                            <Tooltip label={t('sessions-explorer.widget.unique-ips')}>
-                                <Badge
-                                    color={getIpCountColor(
-                                        user.uniqueIps,
-                                        midThreshold,
-                                        highThreshold
-                                    )}
-                                    leftSection={<TbFingerprint size={16} />}
-                                    size="lg"
-                                    variant="soft"
-                                >
-                                    {user.uniqueIps}
-                                </Badge>
-                            </Tooltip>
-
-                            <Tooltip label={t('sessions-explorer.widget.total-ips')}>
-                                <Badge
-                                    leftSection={<TbSum size={16} />}
-                                    size="lg"
-                                    variant="default"
-                                >
-                                    {user.totalIps}
-                                </Badge>
-                            </Tooltip>
+                                <Tooltip label={t('sessions-explorer.widget.total-ips')}>
+                                    <Badge
+                                        leftSection={<TbSum size={16} />}
+                                        size="lg"
+                                        variant="default"
+                                    >
+                                        {user.totalIps}
+                                    </Badge>
+                                </Tooltip>
+                            </Group>
                         </Group>
-                    </Group>
+
+                        {user.userInfo && (
+                            <Group gap="xs" wrap="wrap">
+                                <Badge color="blue" size="sm" variant="light">
+                                    已用 {usedStr} / {limitStr}
+                                </Badge>
+                                {onlineStr && (
+                                    <Text c="dimmed" size="xs">
+                                        最近活跃：{onlineStr}
+                                    </Text>
+                                )}
+                            </Group>
+                        )}
+                    </Stack>
                 </SectionCard.Section>
 
                 <SectionCard.Section mt={-10} style={{ height: '400px' }}>

@@ -80,6 +80,7 @@ export function SessionsExplorerWidget() {
     const autoStartedRef = useRef(false)
 
     const [refreshSec, setRefreshSec] = useState<string>(readSavedInterval)
+    const [selectedNodeUuid, setSelectedNodeUuid] = useState<string>('all')
     const [ipSearch, setIpSearch] = useState('')
     const [debouncedSearch] = useDebouncedValue(ipSearch, 200)
 
@@ -111,18 +112,49 @@ export function SessionsExplorerWidget() {
         }
     }
 
+    const nodeFilterOptions = useMemo(
+        () => [
+            { value: 'all', label: '全部节点' },
+            ...onlineNodes.map((n) => ({ value: n.uuid, label: `${n.name} (${n.countryCode})` }))
+        ],
+        [onlineNodes]
+    )
+
     const filteredUsers = useMemo(() => {
+        let baseUsers = aggregatedUsers
+        if (selectedNodeUuid !== 'all') {
+            baseUsers = aggregatedUsers
+                .map((u) => {
+                    const matchedNodes = u.nodes.filter(
+                        (n) => n.nodeUuid === selectedNodeUuid && n.ips.length > 0
+                    )
+                    if (matchedNodes.length === 0) return null
+                    const uniqueSet = new Set<string>()
+                    let totalIps = 0
+                    for (const mn of matchedNodes) {
+                        totalIps += mn.ips.length
+                        for (const ip of mn.ips) uniqueSet.add(ip.ip)
+                    }
+                    return {
+                        ...u,
+                        nodes: matchedNodes,
+                        totalIps,
+                        uniqueIps: uniqueSet.size
+                    }
+                })
+                .filter((u): u is NonNullable<typeof u> => u !== null)
+        }
         const q = debouncedSearch.trim().toLowerCase()
-        if (!q) return aggregatedUsers
-        return aggregatedUsers.filter(
+        if (!q) return baseUsers
+        return baseUsers.filter(
             (u) =>
                 u.userId.toString().includes(q) ||
                 (u.userInfo?.username ?? '').toLowerCase().includes(q) ||
                 u.nodes.some((n) => n.ips.some((ip) => ip.ip.toLowerCase().includes(q)))
         )
-    }, [aggregatedUsers, debouncedSearch])
+    }, [aggregatedUsers, selectedNodeUuid, debouncedSearch])
 
-    const isSearchActive = debouncedSearch.trim().length > 0
+    const isSearchActive = debouncedSearch.trim().length > 0 || selectedNodeUuid !== 'all'
 
     const ipThresholds = useMemo(() => {
         if (aggregatedUsers.length === 0) return { high: 0, mid: 0 }
@@ -159,6 +191,7 @@ export function SessionsExplorerWidget() {
 
     const handleReset = () => {
         setIpSearch('')
+        setSelectedNodeUuid('all')
         reset()
     }
 
@@ -224,7 +257,15 @@ export function SessionsExplorerWidget() {
             )}
 
             {aggregatedUsers.length > 0 && (
-                <Group gap="xs">
+                <Group gap="xs" wrap="wrap">
+                    <Select
+                        allowDeselect={false}
+                        aria-label="按节点筛选"
+                        data={nodeFilterOptions}
+                        onChange={(v) => setSelectedNodeUuid(v || 'all')}
+                        value={selectedNodeUuid}
+                        w={190}
+                    />
                     <TextInput
                         leftSection={<TbSearch size={16} />}
                         onChange={(e) => setIpSearch(e.currentTarget.value)}

@@ -26,9 +26,11 @@ import {
     TbCopy,
     TbFileText,
     TbHistory,
+    TbRadar2,
     TbRefresh,
     TbRotate,
     TbServer,
+    TbShieldCheck,
     TbTerminal2
 } from 'react-icons/tb'
 
@@ -117,6 +119,28 @@ interface AuditItem {
     ok: boolean
     target: string
     ts: number
+}
+
+interface NodeHealthResponse {
+    chatgptCode: string
+    chatgptMs: number
+    checkedAt: number
+    g204Code: string
+    g204Ms: number
+    ipv4: string
+    ipv6: string
+    nodeName: string
+    nodeUuid: string
+    openaiCode: string
+    openaiMs: number
+    ports: string
+}
+
+interface NodeDiagResponse {
+    checkedAt: number
+    nodeName: string
+    nodeUuid: string
+    output: string
 }
 
 function formatBytes(bytes: number): string {
@@ -424,6 +448,17 @@ export function ServerMonitorPage() {
     const [restartNode, setRestartNode] = useState<{ name: string; uuid: string } | null>(null)
     const [restarting, setRestarting] = useState(false)
 
+    // Node health check modal
+    const [healthNode, setHealthNode] = useState<{ name: string; uuid: string } | null>(null)
+    const [healthData, setHealthData] = useState<NodeHealthResponse | null>(null)
+    const [healthError, setHealthError] = useState<string | null>(null)
+    const [healthLoading, setHealthLoading] = useState(false)
+
+    // Node network diagnostic modal
+    const [diagNode, setDiagNode] = useState<{ name: string; uuid: string } | null>(null)
+    const [diagOutput, setDiagOutput] = useState<string>('')
+    const [diagLoading, setDiagLoading] = useState(false)
+
     const fetchOverview = useCallback(async (silent = false) => {
         if (!silent) setLoading(true)
         try {
@@ -540,6 +575,50 @@ export function ServerMonitorPage() {
         setLogsNode({ uuid: node.uuid, name: node.name })
         setLogsContent('')
         void loadNodeLogs(node.uuid, logsLines)
+    }
+
+    const loadNodeHealth = async (nodeUuid: string) => {
+        setHealthLoading(true)
+        setHealthError(null)
+        try {
+            const resp = await instance.get<NodeHealthResponse>(
+                '/api/custom-logs/monitor/node-health',
+                { params: { nodeUuid } }
+            )
+            setHealthData(resp.data)
+        } catch (err: unknown) {
+            setHealthError(err instanceof Error ? err.message : '体检请求失败')
+        } finally {
+            setHealthLoading(false)
+        }
+    }
+
+    const handleOpenHealth = (node: MonitorNode) => {
+        setHealthNode({ uuid: node.uuid, name: node.name })
+        setHealthData(null)
+        setHealthError(null)
+        void loadNodeHealth(node.uuid)
+    }
+
+    const loadNodeDiag = async (nodeUuid: string) => {
+        setDiagLoading(true)
+        try {
+            const resp = await instance.get<NodeDiagResponse>(
+                '/api/custom-logs/monitor/node-diag',
+                { params: { nodeUuid } }
+            )
+            setDiagOutput(resp.data.output || '(无输出)')
+        } catch (err: unknown) {
+            setDiagOutput(`诊断失败: ${err instanceof Error ? err.message : '未知错误'}`)
+        } finally {
+            setDiagLoading(false)
+        }
+    }
+
+    const handleOpenDiag = (node: MonitorNode) => {
+        setDiagNode({ uuid: node.uuid, name: node.name })
+        setDiagOutput('')
+        void loadNodeDiag(node.uuid)
     }
 
     const handleConfirmRestart = async () => {
@@ -879,7 +958,27 @@ export function ServerMonitorPage() {
                                                     </Stack>
                                                 )}
 
-                                                <Group justify="flex-end" gap="xs" pt={4}>
+                                                <Group justify="flex-end" gap="xs" pt={4} wrap="wrap">
+                                                    <Button
+                                                        color="teal"
+                                                        disabled={!node.isConnected}
+                                                        leftSection={<TbRadar2 size={14} />}
+                                                        onClick={() => handleOpenHealth(node)}
+                                                        size="xs"
+                                                        variant="light"
+                                                    >
+                                                        一键体检
+                                                    </Button>
+                                                    <Button
+                                                        color="indigo"
+                                                        disabled={!node.isConnected}
+                                                        leftSection={<TbShieldCheck size={14} />}
+                                                        onClick={() => handleOpenDiag(node)}
+                                                        size="xs"
+                                                        variant="light"
+                                                    >
+                                                        网络诊断
+                                                    </Button>
                                                     <Button
                                                         color="blue"
                                                         disabled={!node.isConnected}
@@ -1199,6 +1298,205 @@ export function ServerMonitorPage() {
                             确认重启
                         </Button>
                     </Group>
+                </Stack>
+            </Modal>
+
+            <Modal
+                onClose={() => setHealthNode(null)}
+                opened={Boolean(healthNode)}
+                size="lg"
+                title={healthNode ? `一键体检 · ${healthNode.name}` : '节点出口体检'}
+            >
+                <Stack gap="md">
+                    <Group justify="space-between">
+                        <Text c="dimmed" size="xs">
+                            直接从目标 VPS 出口实测 Google 204、OpenAI API、ChatGPT 与入站监听端口
+                        </Text>
+                        <Button
+                            leftSection={<TbRefresh size={14} />}
+                            loading={healthLoading}
+                            onClick={() => healthNode && loadNodeHealth(healthNode.uuid)}
+                            size="xs"
+                            variant="light"
+                        >
+                            重新体检
+                        </Button>
+                    </Group>
+
+                    {healthLoading && !healthData ? (
+                        <Group justify="center" py="lg">
+                            <Loader size="sm" />
+                            <Text size="sm">正在从 {healthNode?.name} 发起实测...</Text>
+                        </Group>
+                    ) : healthError ? (
+                        <Alert color="red" variant="light">
+                            <Text size="sm">{healthError}</Text>
+                        </Alert>
+                    ) : (
+                        healthData && (
+                            <Stack gap="sm">
+                                <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                                    <SectionCard.Root>
+                                        <SectionCard.Section>
+                                            <Text c="dimmed" size="xs">
+                                                Google 204 延迟
+                                            </Text>
+                                            <Group gap="xs" mt={4}>
+                                                <Badge
+                                                    color={
+                                                        healthData.g204Code === '204'
+                                                            ? 'teal'
+                                                            : 'red'
+                                                    }
+                                                    variant="light"
+                                                >
+                                                    HTTP {healthData.g204Code}
+                                                </Badge>
+                                                <Text fw={700} size="sm">
+                                                    {healthData.g204Ms} ms
+                                                </Text>
+                                            </Group>
+                                        </SectionCard.Section>
+                                    </SectionCard.Root>
+
+                                    <SectionCard.Root>
+                                        <SectionCard.Section>
+                                            <Text c="dimmed" size="xs">
+                                                OpenAI API 出口
+                                            </Text>
+                                            <Group gap="xs" mt={4}>
+                                                <Badge
+                                                    color={
+                                                        healthData.openaiCode === '401' ||
+                                                        healthData.openaiCode === '200'
+                                                            ? 'teal'
+                                                            : healthData.openaiCode === '403'
+                                                              ? 'orange'
+                                                              : 'red'
+                                                    }
+                                                    variant="light"
+                                                >
+                                                    {healthData.openaiCode === '401' ||
+                                                    healthData.openaiCode === '200'
+                                                        ? `可达 (${healthData.openaiCode})`
+                                                        : healthData.openaiCode === '403'
+                                                          ? '受限 (403)'
+                                                          : `异常 (${healthData.openaiCode})`}
+                                                </Badge>
+                                                <Text fw={600} size="xs">
+                                                    {healthData.openaiMs} ms
+                                                </Text>
+                                            </Group>
+                                        </SectionCard.Section>
+                                    </SectionCard.Root>
+
+                                    <SectionCard.Root>
+                                        <SectionCard.Section>
+                                            <Text c="dimmed" size="xs">
+                                                ChatGPT 网页
+                                            </Text>
+                                            <Group gap="xs" mt={4}>
+                                                <Badge
+                                                    color={
+                                                        healthData.chatgptCode === '200' ||
+                                                        healthData.chatgptCode === '301' ||
+                                                        healthData.chatgptCode === '302'
+                                                            ? 'teal'
+                                                            : healthData.chatgptCode === '403'
+                                                              ? 'orange'
+                                                              : 'red'
+                                                    }
+                                                    variant="light"
+                                                >
+                                                    {healthData.chatgptCode === '200' ||
+                                                    healthData.chatgptCode === '301' ||
+                                                    healthData.chatgptCode === '302'
+                                                        ? `可达 (${healthData.chatgptCode})`
+                                                        : healthData.chatgptCode === '403'
+                                                          ? '受限 (403)'
+                                                          : `异常 (${healthData.chatgptCode})`}
+                                                </Badge>
+                                                <Text fw={600} size="xs">
+                                                    {healthData.chatgptMs} ms
+                                                </Text>
+                                            </Group>
+                                        </SectionCard.Section>
+                                    </SectionCard.Root>
+                                </SimpleGrid>
+
+                                <SectionCard.Root>
+                                    <SectionCard.Section>
+                                        <Stack gap={6}>
+                                            <Group justify="space-between">
+                                                <Text c="dimmed" size="xs">
+                                                    出口 IPv4 / IPv6
+                                                </Text>
+                                                <Code>
+                                                    {healthData.ipv4} · IPv6: {healthData.ipv6}
+                                                </Code>
+                                            </Group>
+                                            <Group justify="space-between">
+                                                <Text c="dimmed" size="xs">
+                                                    核心监听端口 (28443 / 22229)
+                                                </Text>
+                                                <Code>{healthData.ports || '未检测到'}</Code>
+                                            </Group>
+                                        </Stack>
+                                    </SectionCard.Section>
+                                </SectionCard.Root>
+                            </Stack>
+                        )
+                    )}
+                </Stack>
+            </Modal>
+
+            <Modal
+                onClose={() => setDiagNode(null)}
+                opened={Boolean(diagNode)}
+                size="xl"
+                title={diagNode ? `只读网络与安全诊断 · ${diagNode.name}` : '网络诊断'}
+            >
+                <Stack gap="sm">
+                    <Group justify="space-between">
+                        <Text c="dimmed" size="xs">
+                            白名单只读采集：BBR 拥塞控制、默认路由、监听端口、UFW 防火墙规则及
+                            Fail2ban 状态
+                        </Text>
+                        <Group gap="xs">
+                            <CopyButton value={diagOutput}>
+                                {({ copied, copy }) => (
+                                    <Button
+                                        color={copied ? 'teal' : 'blue'}
+                                        leftSection={
+                                            copied ? <TbCheck size={14} /> : <TbCopy size={14} />
+                                        }
+                                        onClick={copy}
+                                        size="xs"
+                                        variant="light"
+                                    >
+                                        {copied ? '已复制' : '复制'}
+                                    </Button>
+                                )}
+                            </CopyButton>
+                            <Button
+                                leftSection={<TbRefresh size={14} />}
+                                loading={diagLoading}
+                                onClick={() => diagNode && loadNodeDiag(diagNode.uuid)}
+                                size="xs"
+                                variant="light"
+                            >
+                                刷新
+                            </Button>
+                        </Group>
+                    </Group>
+                    <ScrollArea h={420}>
+                        <Code
+                            block
+                            style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12 }}
+                        >
+                            {diagLoading && !diagOutput ? '正在采集节点网络与安全状态...' : diagOutput}
+                        </Code>
+                    </ScrollArea>
                 </Stack>
             </Modal>
         </Stack>

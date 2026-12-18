@@ -1,3 +1,4 @@
+import { AreaChart, BarChart } from '@mantine/charts'
 import {
     Alert,
     Badge,
@@ -190,60 +191,34 @@ const AUDIT_LABELS: Record<string, { color: string; label: string }> = {
     enable_user: { label: '恢复用户', color: 'teal' }
 }
 
-function BandwidthSvgChart({ points }: { points: BandwidthPoint[] }) {
+function BandwidthChart({ points }: { points: BandwidthPoint[] }) {
     if (!points.length) {
         return (
-            <Text c="dimmed" py="xl" size="sm" ta="center">
-                暂无 24 小时带宽采样数据，请等待后台采集或点击上方「立即采集」
-            </Text>
+            <Stack align="center" h={260} justify="center">
+                <Text c="dimmed" size="sm">
+                    暂无 24 小时带宽采样数据，请等待后台采集或点击上方「立即采集」
+                </Text>
+            </Stack>
         )
     }
-
-    const width = 760
-    const height = 220
-    const padL = 48
-    const padR = 16
-    const padT = 16
-    const padB = 28
-    const innerW = width - padL - padR
-    const innerH = height - padT - padB
-
-    const maxVal = Math.max(
-        1,
-        ...points.map((p) => Math.max(p.rxMbps, p.txMbps))
-    )
-    const yMax = Math.ceil(maxVal * 1.15 * 10) / 10
-
-    const getX = (idx: number) => {
-        if (points.length <= 1) return padL + innerW / 2
-        return padL + (idx / (points.length - 1)) * innerW
-    }
-    const getY = (val: number) => padT + innerH - (val / yMax) * innerH
-
-    const rxPath = points
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${getX(i).toFixed(1)} ${getY(p.rxMbps).toFixed(1)}`)
-        .join(' ')
-    const txPath = points
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${getX(i).toFixed(1)} ${getY(p.txMbps).toFixed(1)}`)
-        .join(' ')
 
     const latest = points[points.length - 1]
     const peakRx = Math.max(...points.map((p) => p.rxMbps))
     const peakTx = Math.max(...points.map((p) => p.txMbps))
-
-    const yTicks = [0, 0.5, 1].map((r) => ({
-        val: (yMax * r).toFixed(1),
-        y: getY(yMax * r)
+    const chartData = points.map((p) => ({
+        time: formatShortTime(p.ts),
+        rxMbps: p.rxMbps,
+        txMbps: p.txMbps
     }))
 
     return (
-        <Stack gap="xs">
+        <Stack gap="sm">
             <Group justify="space-between" wrap="wrap">
-                <Group gap="md">
-                    <Badge color="cyan" variant="light">
+                <Group gap="xs" wrap="wrap">
+                    <Badge color="cyan" size="sm" variant="light">
                         下行实时 {latest.rxMbps.toFixed(2)} Mbps（峰值 {peakRx.toFixed(2)}）
                     </Badge>
-                    <Badge color="violet" variant="light">
+                    <Badge color="violet" size="sm" variant="light">
                         上行实时 {latest.txMbps.toFixed(2)} Mbps（峰值 {peakTx.toFixed(2)}）
                     </Badge>
                 </Group>
@@ -252,177 +227,89 @@ function BandwidthSvgChart({ points }: { points: BandwidthPoint[] }) {
                 </Text>
             </Group>
 
-            <svg
-                style={{ width: '100%', height: 'auto', display: 'block' }}
-                viewBox={`0 0 ${width} ${height}`}
-            >
-                {yTicks.map((t, idx) => (
-                    <g key={idx}>
-                        <line
-                            stroke="rgba(255,255,255,0.08)"
-                            strokeDasharray="3 3"
-                            x1={padL}
-                            x2={width - padR}
-                            y1={t.y}
-                            y2={t.y}
-                        />
-                        <text
-                            fill="#8c9bb5"
-                            fontSize="11"
-                            textAnchor="end"
-                            x={padL - 6}
-                            y={t.y + 4}
-                        >
-                            {t.val}
-                        </text>
-                    </g>
-                ))}
-
-                {points.length > 1 ? (
-                    <>
-                        <path d={rxPath} fill="none" stroke="#22b8cf" strokeWidth="2.2" />
-                        <path d={txPath} fill="none" stroke="#9775fa" strokeWidth="2.2" />
-                    </>
-                ) : (
-                    <>
-                        <circle cx={getX(0)} cy={getY(points[0].rxMbps)} fill="#22b8cf" r="4" />
-                        <circle cx={getX(0)} cy={getY(points[0].txMbps)} fill="#9775fa" r="4" />
-                    </>
-                )}
-
-                <text fill="#8c9bb5" fontSize="11" textAnchor="start" x={padL} y={height - 6}>
-                    {formatShortTime(points[0].ts)}
-                </text>
-                <text
-                    fill="#8c9bb5"
-                    fontSize="11"
-                    textAnchor="end"
-                    x={width - padR}
-                    y={height - 6}
-                >
-                    {formatShortTime(latest.ts)}
-                </text>
-            </svg>
+            <AreaChart
+                curveType="monotone"
+                data={chartData}
+                dataKey="time"
+                fillOpacity={0.28}
+                gridAxis="x"
+                h={260}
+                legendProps={{ height: 28, verticalAlign: 'top' }}
+                series={[
+                    { name: 'rxMbps', label: '下行 (Mbps)', color: 'cyan.5' },
+                    { name: 'txMbps', label: '上行 (Mbps)', color: 'violet.5' }
+                ]}
+                strokeDasharray="3 3"
+                strokeWidth={2}
+                tickLine="none"
+                tooltipAnimationDuration={120}
+                valueFormatter={(v) => `${Number(v).toFixed(2)} Mbps`}
+                withDots={points.length <= 2}
+                withGradient
+                withLegend
+                xAxisProps={{ minTickGap: 24, tick: { fontSize: 11 } }}
+                yAxisProps={{ tick: { fontSize: 11 }, width: 58 }}
+            />
         </Stack>
     )
 }
 
-function DailyTrafficSvgChart({ days }: { days: DailyTrafficPoint[] }) {
+function DailyTrafficChart({ days }: { days: DailyTrafficPoint[] }) {
     if (!days.length) {
         return (
-            <Text c="dimmed" py="xl" size="sm" ta="center">
-                暂无 14 天每日流量记录
-            </Text>
+            <Stack align="center" h={260} justify="center">
+                <Text c="dimmed" size="sm">
+                    暂无 14 天每日流量记录
+                </Text>
+            </Stack>
         )
     }
 
-    const width = 760
-    const height = 220
-    const padL = 52
-    const padR = 16
-    const padT = 22
-    const padB = 28
-    const innerW = width - padL - padR
-    const innerH = height - padT - padB
-
-    const maxBytes = Math.max(1024 * 1024, ...days.map((d) => d.totalBytes))
-    const colW = innerW / days.length
-    const barW = Math.max(12, Math.min(28, colW * 0.58))
-
-    const formatShortBytes = (b: number) => {
-        if (b <= 0) return '0'
-        if (b >= 1073741824) return `${(b / 1073741824).toFixed(1)}G`
-        return `${(b / 1048576).toFixed(0)}M`
-    }
+    const totalRx = days.reduce((sum, d) => sum + d.rxBytes, 0)
+    const totalTx = days.reduce((sum, d) => sum + d.txBytes, 0)
+    const chartData = days.map((d) => ({
+        day: d.day.slice(5),
+        rx: d.rxBytes,
+        tx: d.txBytes
+    }))
 
     return (
-        <Stack gap="xs">
-            <Group gap="md">
-                <Badge color="cyan" variant="light">
-                    下行 Rx
+        <Stack gap="sm">
+            <Group gap="xs" wrap="wrap">
+                <Badge color="gray" size="sm" variant="light">
+                    14日合计 {formatBytes(totalRx + totalTx)}
                 </Badge>
-                <Badge color="violet" variant="light">
-                    上行 Tx
+                <Badge color="cyan" size="sm" variant="light">
+                    下行 {formatBytes(totalRx)}
+                </Badge>
+                <Badge color="violet" size="sm" variant="light">
+                    上行 {formatBytes(totalTx)}
                 </Badge>
             </Group>
-            <svg
-                style={{ width: '100%', height: 'auto', display: 'block' }}
-                viewBox={`0 0 ${width} ${height}`}
-            >
-                <line
-                    stroke="rgba(255,255,255,0.12)"
-                    x1={padL}
-                    x2={width - padR}
-                    y1={padT + innerH}
-                    y2={padT + innerH}
-                />
-                <text fill="#8c9bb5" fontSize="11" textAnchor="end" x={padL - 6} y={padT + 10}>
-                    {formatShortBytes(maxBytes)}
-                </text>
-                <text
-                    fill="#8c9bb5"
-                    fontSize="11"
-                    textAnchor="end"
-                    x={padL - 6}
-                    y={padT + innerH}
-                >
-                    0
-                </text>
 
-                {days.map((d, idx) => {
-                    const cx = padL + idx * colW + colW / 2
-                    const x = cx - barW / 2
-                    const totalH = (d.totalBytes / maxBytes) * innerH
-                    const rxH = d.totalBytes > 0 ? (d.rxBytes / d.totalBytes) * totalH : 0
-                    const txH = totalH - rxH
-                    const rxY = padT + innerH - rxH
-                    const txY = rxY - txH
-                    return (
-                        <g key={d.day}>
-                            {txH > 0 && (
-                                <rect
-                                    fill="#9775fa"
-                                    height={Math.max(1, txH)}
-                                    rx="2"
-                                    width={barW}
-                                    x={x}
-                                    y={txY}
-                                />
-                            )}
-                            {rxH > 0 && (
-                                <rect
-                                    fill="#22b8cf"
-                                    height={Math.max(1, rxH)}
-                                    rx="2"
-                                    width={barW}
-                                    x={x}
-                                    y={rxY}
-                                />
-                            )}
-                            {d.totalBytes > 0 && (
-                                <text
-                                    fill="#cfd8e3"
-                                    fontSize="10"
-                                    textAnchor="middle"
-                                    x={cx}
-                                    y={Math.max(12, txY - 4)}
-                                >
-                                    {formatShortBytes(d.totalBytes)}
-                                </text>
-                            )}
-                            <text
-                                fill="#8c9bb5"
-                                fontSize="10"
-                                textAnchor="middle"
-                                x={cx}
-                                y={height - 8}
-                            >
-                                {d.day.slice(5)}
-                            </text>
-                        </g>
-                    )
+            <BarChart
+                barProps={(s) => ({
+                    radius: s.name === 'tx' ? [5, 5, 0, 0] : [0, 0, 3, 3]
                 })}
-            </svg>
+                data={chartData}
+                dataKey="day"
+                gridAxis="y"
+                h={260}
+                legendProps={{ height: 28, verticalAlign: 'top' }}
+                maxBarWidth={22}
+                series={[
+                    { name: 'rx', label: '下行 Rx', color: 'cyan.5' },
+                    { name: 'tx', label: '上行 Tx', color: 'violet.5' }
+                ]}
+                strokeDasharray="3 3"
+                tickLine="none"
+                tooltipAnimationDuration={120}
+                type="stacked"
+                valueFormatter={(v) => formatBytes(Number(v))}
+                withLegend
+                xAxisProps={{ tick: { fontSize: 11 } }}
+                yAxisProps={{ tick: { fontSize: 11 }, width: 64 }}
+            />
         </Stack>
     )
 }
@@ -1094,23 +981,35 @@ export function ServerMonitorPage() {
                             </Button>
                         </Group>
 
-                        <SectionCard.Root>
-                            <SectionCard.Section>
-                                <Text fw={600} mb="sm" size="sm">
-                                    24 小时带宽趋势（Mbps）
-                                </Text>
-                                <BandwidthSvgChart points={history?.bandwidth24h ?? []} />
-                            </SectionCard.Section>
-                        </SectionCard.Root>
+                        <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md">
+                            <SectionCard.Root>
+                                <SectionCard.Section>
+                                    <Stack gap={2} mb="sm">
+                                        <Text fw={600} size="md">
+                                            24 小时带宽趋势
+                                        </Text>
+                                        <Text c="dimmed" size="xs">
+                                            按采样窗口统计上下行实时速率（Mbps）
+                                        </Text>
+                                    </Stack>
+                                    <BandwidthChart points={history?.bandwidth24h ?? []} />
+                                </SectionCard.Section>
+                            </SectionCard.Root>
 
-                        <SectionCard.Root>
-                            <SectionCard.Section>
-                                <Text fw={600} mb="sm" size="sm">
-                                    14 天每日流量统计
-                                </Text>
-                                <DailyTrafficSvgChart days={history?.daily14d ?? []} />
-                            </SectionCard.Section>
-                        </SectionCard.Root>
+                            <SectionCard.Root>
+                                <SectionCard.Section>
+                                    <Stack gap={2} mb="sm">
+                                        <Text fw={600} size="md">
+                                            14 天每日流量统计
+                                        </Text>
+                                        <Text c="dimmed" size="xs">
+                                            按主出口网卡每日累计下行与上行堆叠统计
+                                        </Text>
+                                    </Stack>
+                                    <DailyTrafficChart days={history?.daily14d ?? []} />
+                                </SectionCard.Section>
+                            </SectionCard.Root>
+                        </SimpleGrid>
                     </Stack>
                 </Tabs.Panel>
 

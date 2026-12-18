@@ -36,6 +36,7 @@ export const ROUTES = {
             TORRENT_BLOCKER_REPORTS: '/dashboard/tools/torrent-blocker-reports',
             SESSIONS_EXPLORER: '/dashboard/tools/sessions-explorer',
             ACCESS_LOGS: '/dashboard/tools/access-logs',
+            SERVER_MONITOR: '/dashboard/tools/server-monitor',
             HTTP_STATS: '/dashboard/tools/http-stats',
             QUICK_OPEN: '/dashboard/tools/quick-open'
         },

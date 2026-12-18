@@ -1,13 +1,17 @@
 import type { AggregatedUser, AggregatedUserNode } from './use-sessions-explorer'
 
-import { ActionIcon, Badge, Box, Group, Stack, Text, Tooltip } from '@mantine/core'
-import { forwardRef, memo, useMemo } from 'react'
+import { ActionIcon, Badge, Box, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
+import { USERS_STATUS } from '@remnawave/backend-contract'
+import { forwardRef, memo, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PiUserCircle } from 'react-icons/pi'
-import { TbFingerprint, TbId, TbServer, TbSum } from 'react-icons/tb'
+import { TbBan, TbCheck, TbFingerprint, TbId, TbServer, TbSum } from 'react-icons/tb'
 import { GroupedVirtuoso } from 'react-virtuoso'
 
 import { showModal } from '@shared/_modals/show-modal'
+import { instance } from '@shared/api/axios'
+import { useDisableUser, useEnableUser } from '@shared/api/hooks'
 import { BaseOverlayHeader } from '@shared/ui/overlays/base-overlay-header'
 import { SectionCard } from '@shared/ui/section-card'
 
@@ -83,9 +87,79 @@ export const SessionsExplorerCard = memo(
             showModal('users_viewUserModal', { userId: user.userId })
         }
 
+        const [localStatus, setLocalStatus] = useState<string>(
+            user.userInfo?.status ?? USERS_STATUS.ACTIVE
+        )
+        useEffect(() => {
+            if (user.userInfo?.status) {
+                setLocalStatus(user.userInfo.status)
+            }
+        }, [user.userInfo?.status])
+
+        const { mutateAsync: disableUser, isPending: isDisabling } = useDisableUser()
+        const { mutateAsync: enableUser, isPending: isEnabling } = useEnableUser()
+        const isStatusPending = isDisabling || isEnabling
+
         const displayTitle = user.userInfo
             ? `${user.userInfo.username} (#${user.userId})`
             : `ID #${user.userId}`
+
+        const handleToggleUserStatus = async () => {
+            if (localStatus !== USERS_STATUS.DISABLED) {
+                if (
+                    !window.confirm(
+                        `确认立即禁用用户 ${displayTitle} 吗？禁用后该用户将立即断网。`
+                    )
+                ) {
+                    return
+                }
+                try {
+                    await disableUser({ route: { userId: user.userId } })
+                    setLocalStatus(USERS_STATUS.DISABLED)
+                    notifications.show({
+                        color: 'orange',
+                        title: '已禁用用户',
+                        message: `${displayTitle} 已暂停代理接入`
+                    })
+                    void instance
+                        .post('/api/custom-logs/audit', {
+                            action: 'disable_user',
+                            target: displayTitle,
+                            detail: '会话管理器一键禁用'
+                        })
+                        .catch(() => {})
+                } catch (err: unknown) {
+                    notifications.show({
+                        color: 'red',
+                        title: '禁用失败',
+                        message: err instanceof Error ? err.message : '操作失败'
+                    })
+                }
+            } else {
+                try {
+                    await enableUser({ route: { userId: user.userId } })
+                    setLocalStatus(USERS_STATUS.ACTIVE)
+                    notifications.show({
+                        color: 'teal',
+                        title: '已恢复用户',
+                        message: `${displayTitle} 已恢复启用`
+                    })
+                    void instance
+                        .post('/api/custom-logs/audit', {
+                            action: 'enable_user',
+                            target: displayTitle,
+                            detail: '会话管理器一键启用'
+                        })
+                        .catch(() => {})
+                } catch (err: unknown) {
+                    notifications.show({
+                        color: 'red',
+                        title: '启用失败',
+                        message: err instanceof Error ? err.message : '操作失败'
+                    })
+                }
+            }
+        }
         const usedStr = user.userInfo ? formatBytes(user.userInfo.usedTrafficBytes) : null
         const limitStr =
             user.userInfo && user.userInfo.trafficLimitBytes > 0
@@ -156,15 +230,38 @@ export const SessionsExplorerCard = memo(
                         </Group>
 
                         {user.userInfo && (
-                            <Group gap="xs" wrap="wrap">
-                                <Badge color="blue" size="sm" variant="light">
-                                    已用 {usedStr} / {limitStr}
-                                </Badge>
-                                {onlineStr && (
-                                    <Text c="dimmed" size="xs">
-                                        最近活跃：{onlineStr}
-                                    </Text>
-                                )}
+                            <Group gap="xs" justify="space-between" wrap="wrap">
+                                <Group gap="xs" wrap="wrap">
+                                    <Badge color="blue" size="sm" variant="light">
+                                        已用 {usedStr} / {limitStr}
+                                    </Badge>
+                                    {localStatus === USERS_STATUS.DISABLED && (
+                                        <Badge color="red" size="sm" variant="filled">
+                                            已禁用
+                                        </Badge>
+                                    )}
+                                    {onlineStr && (
+                                        <Text c="dimmed" size="xs">
+                                            最近活跃：{onlineStr}
+                                        </Text>
+                                    )}
+                                </Group>
+                                <Button
+                                    color={localStatus === USERS_STATUS.DISABLED ? 'teal' : 'orange'}
+                                    leftSection={
+                                        localStatus === USERS_STATUS.DISABLED ? (
+                                            <TbCheck size={14} />
+                                        ) : (
+                                            <TbBan size={14} />
+                                        )
+                                    }
+                                    loading={isStatusPending}
+                                    onClick={handleToggleUserStatus}
+                                    size="compact-xs"
+                                    variant="light"
+                                >
+                                    {localStatus === USERS_STATUS.DISABLED ? '恢复启用' : '禁用用户'}
+                                </Button>
                             </Group>
                         )}
                     </Stack>

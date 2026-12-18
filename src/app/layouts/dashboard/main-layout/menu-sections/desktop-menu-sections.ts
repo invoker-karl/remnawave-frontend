@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { HiChartPie, HiServer } from 'react-icons/hi'
 import { PiArrowsInCardinalFill, PiChartLine, PiListChecks, PiUsers } from 'react-icons/pi'
 import {
+    TbActivityHeartbeat,
     TbApi,
     TbLink,
     TbCirclesRelation,
@@ -243,6 +244,12 @@ export const useDesktopMenuSections = (): MenuItem[] => {
                         id: 'access-logs'
                     },
                     {
+                        name: '服务器监控',
+                        href: ROUTES.DASHBOARD.TOOLS.SERVER_MONITOR,
+                        icon: TbActivityHeartbeat,
+                        id: 'server-monitor'
+                    },
+                    {
                         name: t('constants.http-stats'),
                         href: ROUTES.DASHBOARD.TOOLS.HTTP_STATS,
                         icon: TbApi,
@@ -298,7 +305,10 @@ export const useDesktopMenuSections = (): MenuItem[] => {
                     return {
                         ...group,
                         section: group.section.filter(
-                            (item) => item.id === 'sessions-explorer' || item.id === 'access-logs'
+                            (item) =>
+                                item.id === 'sessions-explorer' ||
+                                item.id === 'access-logs' ||
+                                item.id === 'server-monitor'
                         )
                     }
                 }

@@ -2,6 +2,7 @@ import { AreaChart } from '@mantine/charts'
 import {
     Alert,
     Anchor,
+    Avatar,
     Badge,
     Box,
     Button,
@@ -16,6 +17,7 @@ import {
     Stack,
     Table,
     Text,
+    ThemeIcon,
     Tooltip
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
@@ -25,7 +27,8 @@ import { useNavigate } from 'react-router'
 import {
     TbActivityHeartbeat,
     TbAlertTriangle,
-    TbArrowRight,
+    TbChartPie,
+    TbDashboard,
     TbFileAnalytics,
     TbPlayerStop,
     TbRadar2,
@@ -37,7 +40,11 @@ import {
 import { showModal } from '@shared/_modals/show-modal'
 import { instance } from '@shared/api/axios'
 import { ROUTES } from '@shared/constants'
+import { CountryFlag } from '@shared/ui/get-country-flag'
+import { MetricCardShared } from '@shared/ui/metrics/metric-card'
 import { SectionCard } from '@shared/ui/section-card'
+
+import classes from './fleet-overview.module.css'
 
 interface MonitorNode {
     address: string
@@ -125,6 +132,11 @@ function formatBytes(bytes: number): string {
     if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`
     if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`
     return `${(bytes / 1024).toFixed(0)} KB`
+}
+
+function formatDiskMb(mb: number): string {
+    if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`
+    return `${mb} MB`
 }
 
 function formatShortTime(ts: number): string {
@@ -289,6 +301,15 @@ export function FleetOverview({
         return list
     }, [users, userSort])
 
+    const maxUserTraffic = useMemo(
+        () =>
+            Math.max(
+                1,
+                ...users.map((u) => Number(u.userTraffic?.usedTrafficBytes ?? 0))
+            ),
+        [users]
+    )
+
     const chartData = useMemo(
         () =>
             bwPoints.map((p) => ({
@@ -312,22 +333,35 @@ export function FleetOverview({
         ? formatShortTime(overview.lastCollectAt)
         : '-'
 
+    const hasAlerts =
+        offlineNodes.length > 0 || diskAlertNodes.length > 0 || logEnabledCount > 0
+
     return (
         <Stack gap="md">
             <Group justify="space-between" wrap="wrap">
-                <Stack gap={2}>
-                    <Group gap="xs">
-                        <Text fw={700} size="lg">
-                            个人总控台
+                <Group gap="sm">
+                    <ThemeIcon
+                        gradient={{ deg: 135, from: 'cyan', to: 'teal' }}
+                        radius="md"
+                        size={36}
+                        variant="gradient"
+                    >
+                        <TbDashboard size={20} />
+                    </ThemeIcon>
+                    <Stack gap={1}>
+                        <Group gap="xs">
+                            <Text fw={700} size="lg">
+                                个人总控台
+                            </Text>
+                            <Badge color="teal" size="xs" variant="dot">
+                                30s 自动刷新 · {lastCollectStr}
+                            </Badge>
+                        </Group>
+                        <Text c="dimmed" size="xs">
+                            节点健康、实时带宽、成员用量与排障日志一屏总览
                         </Text>
-                        <Badge color="teal" size="xs" variant="dot">
-                            每 30 秒自动刷新 · 最近采集 {lastCollectStr}
-                        </Badge>
-                    </Group>
-                    <Text c="dimmed" size="xs">
-                        一屏总览节点健康、实时带宽、成员用量与排障日志状态
-                    </Text>
-                </Stack>
+                    </Stack>
+                </Group>
 
                 <Group gap="xs">
                     <Button
@@ -353,63 +387,62 @@ export function FleetOverview({
                 </Group>
             </Group>
 
-            {(offlineNodes.length > 0 || diskAlertNodes.length > 0 || logEnabledCount > 0) && (
-                <Stack gap="xs">
-                    {offlineNodes.length > 0 && (
-                        <Alert
-                            color="red"
-                            icon={<TbAlertTriangle size={18} />}
-                            title={`检测到 ${offlineNodes.length} 台节点离线（${offlineNodes.map((n) => n.name).join('、')}）`}
-                            variant="light"
-                        >
-                            <Group justify="space-between" wrap="wrap">
-                                <Text size="xs">
-                                    请前往「服务器监控」检查容器运行状态或重启节点。
-                                </Text>
+            {hasAlerts && (
+                <Box
+                    className={`${classes.statusStrip} ${
+                        offlineNodes.length > 0 ? classes.statusStripDanger : classes.statusStripWarn
+                    }`}
+                >
+                    <Group justify="space-between" wrap="wrap" gap="xs">
+                        <Group gap="xs" wrap="wrap">
+                            <TbAlertTriangle
+                                color={
+                                    offlineNodes.length > 0
+                                        ? 'var(--mantine-color-red-4)'
+                                        : 'var(--mantine-color-yellow-4)'
+                                }
+                                size={16}
+                            />
+                            {offlineNodes.length > 0 && (
+                                <Badge color="red" size="sm" variant="light">
+                                    节点离线：{offlineNodes.map((n) => n.name).join('、')}
+                                </Badge>
+                            )}
+                            {diskAlertNodes.length > 0 && (
+                                <Badge color="orange" size="sm" variant="light">
+                                    磁盘告警：
+                                    {diskAlertNodes
+                                        .map((n) => `${n.name} (${n.diskAvailMb ?? '?'} MB)`)
+                                        .join('、')}
+                                </Badge>
+                            )}
+                            {logEnabledCount > 0 && (
+                                <Badge color="yellow" size="sm" variant="light">
+                                    {logEnabledCount} 台节点 Xray 访问日志记录中
+                                </Badge>
+                            )}
+                        </Group>
+
+                        <Group gap="xs">
+                            {offlineNodes.length > 0 && (
                                 <Button
                                     color="red"
                                     onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.SERVER_MONITOR)}
                                     size="compact-xs"
-                                    variant="light"
+                                    variant="subtle"
                                 >
                                     前往排查
                                 </Button>
-                            </Group>
-                        </Alert>
-                    )}
-
-                    {diskAlertNodes.length > 0 && (
-                        <Alert
-                            color="orange"
-                            icon={<TbAlertTriangle size={18} />}
-                            title={`磁盘空间预警：${diskAlertNodes.map((n) => `${n.name}（剩 ${n.diskAvailMb ?? '?'} MB / ${n.diskPct ?? '?'}）`).join('、')}`}
-                            variant="light"
-                        >
-                            <Text size="xs">
-                                小容量节点建议排查完毕后及时关闭访问日志，以免日志占满系统盘。
-                            </Text>
-                        </Alert>
-                    )}
-
-                    {logEnabledCount > 0 && (
-                        <Alert
-                            color="yellow"
-                            icon={<TbFileAnalytics size={18} />}
-                            title={`当前有 ${logEnabledCount} 台节点正在记录 Xray 访问日志`}
-                            variant="light"
-                        >
-                            <Group justify="space-between" wrap="wrap">
-                                <Text size="xs">
-                                    如已完成分流或故障排查，可直接点击右侧按钮关闭并清空所有节点日志文件。
-                                </Text>
-                                <Group gap="xs">
+                            )}
+                            {logEnabledCount > 0 && (
+                                <>
                                     <Button
                                         color="gray"
                                         onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.ACCESS_LOGS)}
                                         size="compact-xs"
                                         variant="subtle"
                                     >
-                                        查看排障日志
+                                        排障日志
                                     </Button>
                                     <Button
                                         color="red"
@@ -421,119 +454,80 @@ export function FleetOverview({
                                     >
                                         一键关闭并清空
                                     </Button>
-                                </Group>
-                            </Group>
-                        </Alert>
-                    )}
-                </Stack>
+                                </>
+                            )}
+                        </Group>
+                    </Group>
+                </Box>
             )}
 
             <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm">
                 <Box
+                    className={classes.kpiCard}
                     onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.SERVER_MONITOR)}
-                    style={{ cursor: 'pointer' }}
                 >
-                    <SectionCard.Root>
-                        <SectionCard.Section>
-                            <Group justify="space-between">
-                                <Text c="dimmed" size="xs">
-                                    在线节点
-                                </Text>
-                                <TbServer size={16} style={{ opacity: 0.65 }} />
-                            </Group>
-                            <Text
-                                c={
-                                    summary && summary.onlineNodes < summary.totalNodes
-                                        ? 'orange'
-                                        : 'teal'
-                                }
-                                fw={700}
-                                mt={4}
-                                size="xl"
-                            >
-                                {summary ? `${summary.onlineNodes} / ${summary.totalNodes}` : '-'}
-                            </Text>
-                            <Text c="dimmed" mt={2} size="xs">
-                                今日采集流量：
-                                {summary
-                                    ? formatBytes(summary.todayRxBytes + summary.todayTxBytes)
-                                    : '-'}
-                            </Text>
-                        </SectionCard.Section>
-                    </SectionCard.Root>
+                    <MetricCardShared
+                        iconColor={
+                            summary && summary.onlineNodes < summary.totalNodes ? 'orange' : 'teal'
+                        }
+                        IconComponent={TbServer}
+                        iconVariant="soft"
+                        subtitle={`今日采集 ${
+                            summary
+                                ? formatBytes(summary.todayRxBytes + summary.todayTxBytes)
+                                : '-'
+                        }`}
+                        title="在线节点"
+                        value={summary ? `${summary.onlineNodes} / ${summary.totalNodes}` : '-'}
+                    />
                 </Box>
 
                 <Box
+                    className={classes.kpiCard}
                     onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.SESSIONS_EXPLORER)}
-                    style={{ cursor: 'pointer' }}
                 >
-                    <SectionCard.Root>
-                        <SectionCard.Section>
-                            <Group justify="space-between">
-                                <Text c="dimmed" size="xs">
-                                    当前在线用户
-                                </Text>
-                                <TbUsers size={16} style={{ opacity: 0.65 }} />
-                            </Group>
-                            <Text c="blue" fw={700} mt={4} size="xl">
-                                {systemInfo.onlineStats.onlineNow}
-                            </Text>
-                            <Text c="dimmed" mt={2} size="xs">
-                                今日活跃 {systemInfo.onlineStats.lastDay} 人 · 共{' '}
-                                {systemInfo.users.totalUsers} 人
-                            </Text>
-                        </SectionCard.Section>
-                    </SectionCard.Root>
+                    <MetricCardShared
+                        iconColor="blue"
+                        IconComponent={TbUsers}
+                        iconVariant="soft"
+                        subtitle={`今日活跃 ${systemInfo.onlineStats.lastDay} 人 · 共 ${systemInfo.users.totalUsers} 人`}
+                        title="当前在线用户"
+                        value={systemInfo.onlineStats.onlineNow}
+                    />
                 </Box>
 
                 <Box
+                    className={classes.kpiCard}
                     onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.SERVER_MONITOR)}
-                    style={{ cursor: 'pointer' }}
                 >
-                    <SectionCard.Root>
-                        <SectionCard.Section>
-                            <Group justify="space-between">
-                                <Text c="dimmed" size="xs">
-                                    集群实时带宽
-                                </Text>
-                                <TbActivityHeartbeat size={16} style={{ opacity: 0.65 }} />
-                            </Group>
-                            <Text c="cyan" fw={700} mt={4} size="xl">
-                                ↓ {summary ? summary.totalRxMbps.toFixed(2) : '0.00'} Mbps
-                            </Text>
-                            <Text c="violet" mt={2} size="xs">
-                                ↑ 上行 {summary ? summary.totalTxMbps.toFixed(2) : '0.00'} Mbps
-                            </Text>
-                        </SectionCard.Section>
-                    </SectionCard.Root>
+                    <MetricCardShared
+                        iconColor="cyan"
+                        IconComponent={TbActivityHeartbeat}
+                        iconVariant="soft"
+                        subtitle={`上行 ↑ ${summary ? summary.totalTxMbps.toFixed(2) : '0.00'} Mbps`}
+                        title="集群实时带宽"
+                        value={`↓ ${summary ? summary.totalRxMbps.toFixed(2) : '0.00'} Mbps`}
+                    />
                 </Box>
 
                 <Box
+                    className={classes.kpiCard}
                     onClick={() => navigate(ROUTES.DASHBOARD.MANAGEMENT.NODES_STATS)}
-                    style={{ cursor: 'pointer' }}
                 >
-                    <SectionCard.Root>
-                        <SectionCard.Section>
-                            <Group justify="space-between">
-                                <Text c="dimmed" size="xs">
-                                    今日代理流量
-                                </Text>
-                                <TbArrowRight size={16} style={{ opacity: 0.65 }} />
-                            </Group>
-                            <Text fw={700} mt={4} size="xl">
-                                {bandwidthStats.bandwidthLastTwoDays.current}
-                            </Text>
-                            <Text c="dimmed" mt={2} size="xs">
-                                本月累计 {bandwidthStats.bandwidthCalendarMonth.current}
-                            </Text>
-                        </SectionCard.Section>
-                    </SectionCard.Root>
+                    <MetricCardShared
+                        iconColor="violet"
+                        IconComponent={TbChartPie}
+                        iconVariant="soft"
+                        subtitle={`本月累计 ${bandwidthStats.bandwidthCalendarMonth.current}`}
+                        title="今日代理流量"
+                        value={bandwidthStats.bandwidthLastTwoDays.current}
+                    />
                 </Box>
             </SimpleGrid>
 
             <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md">
-                <SectionCard.Root>
-                    <SectionCard.Section>
+                <SectionCard.Root className={classes.equalCard}>
+                    <SectionCard.Section style={{ flex: 1 }}>
                         <Group justify="space-between" mb="sm">
                             <Group gap="xs">
                                 <TbServer size={18} />
@@ -564,28 +558,64 @@ export function FleetOverview({
                                     {nodes.map((node) => (
                                         <Table.Tr key={node.uuid}>
                                             <Table.Td>
-                                                <Group gap={6} wrap="nowrap">
-                                                    <Badge color="gray" size="xs" variant="light">
-                                                        {node.countryCode}
-                                                    </Badge>
+                                                <Group gap={8} wrap="nowrap">
+                                                    <CountryFlag countryCode={node.countryCode} />
                                                     <Text fw={600} size="xs">
                                                         {node.name}
                                                     </Text>
-                                                    <Badge
-                                                        color={node.isConnected ? 'teal' : 'red'}
-                                                        size="xs"
-                                                        variant="dot"
+                                                    <Tooltip
+                                                        label={node.isConnected ? '在线' : '离线'}
                                                     >
-                                                        {node.isConnected ? '在线' : '离线'}
-                                                    </Badge>
+                                                        <span
+                                                            className={
+                                                                node.isConnected
+                                                                    ? classes.statusDotOnline
+                                                                    : classes.statusDotOffline
+                                                            }
+                                                        />
+                                                    </Tooltip>
                                                 </Group>
                                             </Table.Td>
                                             <Table.Td>
                                                 {node.ok ? (
-                                                    <Text size="xs">
-                                                        {node.cpuPct.toFixed(0)}% ·{' '}
-                                                        {node.memPct.toFixed(0)}%
-                                                    </Text>
+                                                    <Stack gap={3} w={110}>
+                                                        <Group justify="space-between" gap={4}>
+                                                            <Text c="dimmed" size="10px">
+                                                                CPU
+                                                            </Text>
+                                                            <Text ff="monospace" size="10px">
+                                                                {node.cpuPct.toFixed(0)}%
+                                                            </Text>
+                                                            <Progress
+                                                                color={
+                                                                    node.cpuPct > 80
+                                                                        ? 'red'
+                                                                        : 'cyan'
+                                                                }
+                                                                size={4}
+                                                                style={{ flex: 1 }}
+                                                                value={node.cpuPct}
+                                                            />
+                                                        </Group>
+                                                        <Group justify="space-between" gap={4}>
+                                                            <Text c="dimmed" size="10px">
+                                                                MEM
+                                                            </Text>
+                                                            <Text ff="monospace" size="10px">
+                                                                {node.memPct.toFixed(0)}%
+                                                            </Text>
+                                                            <Progress
+                                                                color={
+                                                                    node.memPct > 85
+                                                                        ? 'red'
+                                                                        : 'blue'
+                                                                }
+                                                                size={4}
+                                                                style={{ flex: 1 }}
+                                                                value={node.memPct}
+                                                            />
+                                                        </Group>
+                                                    </Stack>
                                                 ) : (
                                                     <Text c="dimmed" size="xs">
                                                         -
@@ -599,7 +629,7 @@ export function FleetOverview({
                                                         size="xs"
                                                         variant={node.diskAlert ? 'filled' : 'light'}
                                                     >
-                                                        {node.diskAvailMb} MB
+                                                        {formatDiskMb(node.diskAvailMb)}
                                                     </Badge>
                                                 ) : (
                                                     <Text c="dimmed" size="xs">
@@ -608,10 +638,14 @@ export function FleetOverview({
                                                 )}
                                             </Table.Td>
                                             <Table.Td>
-                                                <Text c="cyan" ff="monospace" size="xs">
-                                                    ↓{node.rxMbps.toFixed(2)} ↑
-                                                    {node.txMbps.toFixed(2)}
-                                                </Text>
+                                                <Group gap={6} wrap="nowrap">
+                                                    <Text c="cyan" ff="monospace" size="xs">
+                                                        ↓{node.rxMbps.toFixed(2)}
+                                                    </Text>
+                                                    <Text c="violet" ff="monospace" size="xs">
+                                                        ↑{node.txMbps.toFixed(2)}
+                                                    </Text>
+                                                </Group>
                                             </Table.Td>
                                             <Table.Td ta="right">
                                                 <Tooltip label="一键测 Google / OpenAI / 端口">
@@ -640,8 +674,8 @@ export function FleetOverview({
                     </SectionCard.Section>
                 </SectionCard.Root>
 
-                <SectionCard.Root>
-                    <SectionCard.Section>
+                <SectionCard.Root className={classes.equalCard}>
+                    <SectionCard.Section style={{ flex: 1 }}>
                         <Group justify="space-between" mb="sm" wrap="wrap">
                             <Group gap="xs">
                                 <TbUsers size={18} />
@@ -670,12 +704,12 @@ export function FleetOverview({
                             </Group>
                         </Group>
 
-                        <ScrollArea h={270}>
+                        <ScrollArea.Autosize mah={360}>
                             <Table highlightOnHover verticalSpacing="xs">
                                 <Table.Thead>
                                     <Table.Tr>
                                         <Table.Th>用户</Table.Th>
-                                        <Table.Th>已用 / 限额</Table.Th>
+                                        <Table.Th>已用流量</Table.Th>
                                         <Table.Th>最近活跃</Table.Th>
                                         <Table.Th ta="right">排障</Table.Th>
                                     </Table.Tr>
@@ -687,13 +721,24 @@ export function FleetOverview({
                                         const pct =
                                             limit > 0
                                                 ? Math.min(100, Math.round((used / limit) * 100))
-                                                : 0
+                                                : Math.min(
+                                                      100,
+                                                      Math.round((used / maxUserTraffic) * 100)
+                                                  )
                                         const rel = formatRelativeOnline(u.userTraffic?.onlineAt)
                                         const isDisabled = u.status === 'DISABLED'
                                         return (
                                             <Table.Tr key={u.id}>
                                                 <Table.Td>
-                                                    <Group gap={6} wrap="nowrap">
+                                                    <Group gap={8} wrap="nowrap">
+                                                        <Avatar
+                                                            color="cyan"
+                                                            radius="xl"
+                                                            size={22}
+                                                            variant="light"
+                                                        >
+                                                            {u.username.slice(0, 1).toUpperCase()}
+                                                        </Avatar>
                                                         <Anchor
                                                             fw={600}
                                                             onClick={() =>
@@ -716,19 +761,25 @@ export function FleetOverview({
                                                         )}
                                                     </Group>
                                                 </Table.Td>
-                                                <Table.Td style={{ minWidth: 130 }}>
-                                                    <Text size="xs">
-                                                        {formatBytes(used)} /{' '}
-                                                        {limit > 0 ? formatBytes(limit) : '无限制'}
-                                                    </Text>
-                                                    {limit > 0 && (
-                                                        <Progress
-                                                            color={pct > 85 ? 'red' : 'blue'}
-                                                            mt={3}
-                                                            size={4}
-                                                            value={pct}
-                                                        />
-                                                    )}
+                                                <Table.Td style={{ minWidth: 140 }}>
+                                                    <Group justify="space-between" gap={6}>
+                                                        <Text ff="monospace" fw={600} size="xs">
+                                                            {formatBytes(used)}
+                                                        </Text>
+                                                        {limit > 0 && (
+                                                            <Text c="dimmed" size="10px">
+                                                                / {formatBytes(limit)}
+                                                            </Text>
+                                                        )}
+                                                    </Group>
+                                                    <Progress
+                                                        color={
+                                                            limit > 0 && pct > 85 ? 'red' : 'cyan'
+                                                        }
+                                                        mt={3}
+                                                        size={4}
+                                                        value={pct}
+                                                    />
                                                 </Table.Td>
                                                 <Table.Td>
                                                     {rel.isNow ? (
@@ -765,7 +816,7 @@ export function FleetOverview({
                                     })}
                                 </Table.Tbody>
                             </Table>
-                        </ScrollArea>
+                        </ScrollArea.Autosize>
                     </SectionCard.Section>
                 </SectionCard.Root>
             </SimpleGrid>
@@ -793,19 +844,22 @@ export function FleetOverview({
                     </Group>
 
                     {chartData.length === 0 ? (
-                        <Stack align="center" h={180} justify="center">
+                        <Stack align="center" h={205} justify="center">
                             <Text c="dimmed" size="xs">
                                 暂无 24 小时带宽采样数据
                             </Text>
                         </Stack>
                     ) : (
                         <AreaChart
+                            areaChartProps={{
+                                margin: { bottom: 6, left: 0, right: 12, top: 8 }
+                            }}
                             curveType="monotone"
                             data={chartData}
                             dataKey="time"
                             fillOpacity={0.25}
                             gridAxis="x"
-                            h={180}
+                            h={205}
                             series={[
                                 { name: 'rxMbps', label: '下行 (Mbps)', color: 'cyan.5' },
                                 { name: 'txMbps', label: '上行 (Mbps)', color: 'violet.5' }
@@ -817,8 +871,16 @@ export function FleetOverview({
                             valueFormatter={(v) => `${Number(v).toFixed(2)} Mbps`}
                             withDots={chartData.length <= 2}
                             withGradient
-                            xAxisProps={{ minTickGap: 28, tick: { fontSize: 11 } }}
-                            yAxisProps={{ tick: { fontSize: 11 }, width: 56 }}
+                            xAxisProps={{
+                                dy: 6,
+                                minTickGap: 36,
+                                tick: { fill: '#94a3b8', fontSize: 11 }
+                            }}
+                            yAxisProps={{
+                                tick: { fill: '#94a3b8', fontSize: 11 },
+                                tickFormatter: (v: number) => Number(v).toFixed(1),
+                                width: 42
+                            }}
                         />
                     )}
                 </SectionCard.Section>

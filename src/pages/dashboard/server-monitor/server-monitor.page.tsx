@@ -182,6 +182,14 @@ function formatShortTime(ts: number): string {
     })
 }
 
+function formatCompactBytes(b: number): string {
+    if (!b || b <= 0) return '0'
+    if (b >= 1099511627776) return `${(b / 1099511627776).toFixed(1)}T`
+    if (b >= 1073741824) return `${(b / 1073741824).toFixed(1)}G`
+    if (b >= 1048576) return `${(b / 1048576).toFixed(0)}M`
+    return `${(b / 1024).toFixed(0)}K`
+}
+
 const AUDIT_LABELS: Record<string, { color: string; label: string }> = {
     toggle_access_log: { label: '开关访问日志', color: 'blue' },
     clear_access_log: { label: '清空访问日志', color: 'yellow' },
@@ -228,6 +236,9 @@ function BandwidthChart({ points }: { points: BandwidthPoint[] }) {
             </Group>
 
             <AreaChart
+                areaChartProps={{
+                    margin: { bottom: 6, left: 0, right: 12, top: 8 }
+                }}
                 curveType="monotone"
                 data={chartData}
                 dataKey="time"
@@ -247,8 +258,16 @@ function BandwidthChart({ points }: { points: BandwidthPoint[] }) {
                 withDots={points.length <= 2}
                 withGradient
                 withLegend
-                xAxisProps={{ minTickGap: 24, tick: { fontSize: 11 } }}
-                yAxisProps={{ tick: { fontSize: 11 }, width: 58 }}
+                xAxisProps={{
+                    dy: 6,
+                    minTickGap: 36,
+                    tick: { fill: '#94a3b8', fontSize: 11 }
+                }}
+                yAxisProps={{
+                    tick: { fill: '#94a3b8', fontSize: 11 },
+                    tickFormatter: (v: number) => Number(v).toFixed(1),
+                    width: 42
+                }}
             />
         </Stack>
     )
@@ -288,6 +307,9 @@ function DailyTrafficChart({ days }: { days: DailyTrafficPoint[] }) {
             </Group>
 
             <BarChart
+                barChartProps={{
+                    margin: { bottom: 6, left: 0, right: 12, top: 8 }
+                }}
                 barProps={(s) => ({
                     radius: s.name === 'tx' ? [5, 5, 0, 0] : [0, 0, 3, 3]
                 })}
@@ -307,8 +329,12 @@ function DailyTrafficChart({ days }: { days: DailyTrafficPoint[] }) {
                 type="stacked"
                 valueFormatter={(v) => formatBytes(Number(v))}
                 withLegend
-                xAxisProps={{ tick: { fontSize: 11 } }}
-                yAxisProps={{ tick: { fontSize: 11 }, width: 64 }}
+                xAxisProps={{ dy: 6, tick: { fill: '#94a3b8', fontSize: 11 } }}
+                yAxisProps={{
+                    tick: { fill: '#94a3b8', fontSize: 11 },
+                    tickFormatter: (v: number) => formatCompactBytes(Number(v)),
+                    width: 52
+                }}
             />
         </Stack>
     )

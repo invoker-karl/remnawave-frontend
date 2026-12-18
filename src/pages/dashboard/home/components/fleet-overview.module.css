@@ -1,0 +1,53 @@
+.statusStrip {
+    background: rgba(18, 25, 38, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left-width: 3px;
+    border-radius: var(--mantine-radius-md);
+    padding: 8px 14px;
+    backdrop-filter: blur(8px);
+}
+
+.statusStripDanger {
+    border-left-color: var(--mantine-color-red-5);
+}
+
+.statusStripWarn {
+    border-left-color: var(--mantine-color-yellow-5);
+}
+
+.kpiCard {
+    cursor: pointer;
+    transition:
+        transform 150ms ease,
+        box-shadow 150ms ease;
+}
+
+.kpiCard:hover {
+    transform: translateY(-2px);
+}
+
+.equalCard {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.statusDotOnline {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--mantine-color-teal-4);
+    box-shadow: 0 0 6px rgba(32, 201, 151, 0.75);
+    flex-shrink: 0;
+}
+
+.statusDotOffline {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--mantine-color-red-5);
+    box-shadow: 0 0 6px rgba(255, 107, 107, 0.75);
+    flex-shrink: 0;
+}

@@ -51,6 +51,7 @@ interface NodeLogStatus {
     profileName: string | null
     profileUuid: string | null
     sshError: string | null
+    sshErrorType?: 'auth' | 'network' | null
     sshReady: boolean
     uuid: string
 }
@@ -220,7 +221,12 @@ export function AccessLogsPage() {
     }
 
     const nodes = statusData?.nodes ?? []
-    const unreadyNodes = nodes.filter((n) => n.isConnected && !n.sshReady)
+    const unreadyNodes = nodes.filter(
+        (n) => n.isConnected && !n.sshReady && n.sshErrorType === 'auth'
+    )
+    const networkIssueNodes = nodes.filter(
+        (n) => n.isConnected && !n.sshReady && n.sshErrorType !== 'auth'
+    )
 
     const nodeSelectData = [
         { value: 'all', label: '全部在线节点' },
@@ -277,6 +283,23 @@ export function AccessLogsPage() {
                 icon={<TbFileAnalytics size={24} />}
                 title="排障日志"
             />
+
+            {networkIssueNodes.length > 0 && (
+                <Alert
+                    color="blue"
+                    icon={<TbAlertTriangle size={18} />}
+                    title={`部分节点 SSH 连接波动（${networkIssueNodes.map((n) => n.name).join('、')}）`}
+                    variant="light"
+                >
+                    <Text size="sm">
+                        当前为跨境网络抖动或临时连接限速，请点击右上角「立即刷新」重试（详情：
+                        {networkIssueNodes
+                            .map((n) => `${n.name}: ${n.sshError || '连接超时'}`)
+                            .join('；')}
+                        ）。
+                    </Text>
+                </Alert>
+            )}
 
             {unreadyNodes.length > 0 && (
                 <Alert
@@ -376,9 +399,21 @@ export function AccessLogsPage() {
                                                 磁盘剩 {node.diskAvailMb} MB ({node.diskPct})
                                             </Badge>
                                         ) : (
-                                            <Tooltip label={node.sshError || '未安装受限日志公钥'}>
-                                                <Badge color="yellow" size="xs" variant="light">
-                                                    {node.sshReady ? '未知' : 'SSH未授权'}
+                                            <Tooltip label={node.sshError || '连接异常'}>
+                                                <Badge
+                                                    color={
+                                                        node.sshErrorType === 'auth'
+                                                            ? 'yellow'
+                                                            : 'orange'
+                                                    }
+                                                    size="xs"
+                                                    variant="light"
+                                                >
+                                                    {node.sshReady
+                                                        ? '未知'
+                                                        : node.sshErrorType === 'auth'
+                                                          ? 'SSH未授权'
+                                                          : '连接波动'}
                                                 </Badge>
                                             </Tooltip>
                                         )}

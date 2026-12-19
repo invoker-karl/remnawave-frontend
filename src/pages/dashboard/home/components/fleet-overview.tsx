@@ -149,19 +149,30 @@ function formatShortTime(ts: number): string {
     })
 }
 
-function formatRelativeOnline(onlineAt: null | string | undefined): {
+function formatRelativeOnline(
+    onlineAt: null | string | undefined,
+    nowMs: number
+): {
+    isLastDay: boolean
     isNow: boolean
     label: string
 } {
-    if (!onlineAt) return { isNow: false, label: '从未在线' }
+    if (!onlineAt) return { isNow: false, isLastDay: false, label: '从未在线' }
     const ms = new Date(onlineAt).getTime()
-    if (!Number.isFinite(ms)) return { isNow: false, label: '-' }
-    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000))
-    if (diffSec <= 300) return { isNow: true, label: '在线' }
-    if (diffSec < 3600) return { isNow: false, label: `${Math.floor(diffSec / 60)} 分钟前` }
-    if (diffSec < 86400) return { isNow: false, label: `${Math.floor(diffSec / 3600)} 小时前` }
+    if (!Number.isFinite(ms)) return { isNow: false, isLastDay: false, label: '-' }
+    const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000))
+    const isLastDay = diffSec <= 86400
+    if (diffSec <= 30) return { isNow: true, isLastDay, label: '在线' }
+    if (diffSec < 60) return { isNow: false, isLastDay, label: `${diffSec} 秒前` }
+    if (diffSec < 3600) {
+        return { isNow: false, isLastDay, label: `${Math.floor(diffSec / 60)} 分钟前` }
+    }
+    if (diffSec < 86400) {
+        return { isNow: false, isLastDay, label: `${Math.floor(diffSec / 3600)} 小时前` }
+    }
     return {
         isNow: false,
+        isLastDay,
         label: new Date(ms).toLocaleString('zh-CN', {
             month: '2-digit',
             day: '2-digit',
@@ -182,6 +193,7 @@ export function FleetOverview({
     const [overview, setOverview] = useState<OverviewResponse | null>(null)
     const [bwPoints, setBwPoints] = useState<BandwidthPoint[]>([])
     const [users, setUsers] = useState<UserRow[]>([])
+    const [usersSyncedAt, setUsersSyncedAt] = useState<number>(() => Date.now())
     const [loading, setLoading] = useState(true)
     const [closingLogs, setClosingLogs] = useState(false)
     const [userSort, setUserSort] = useState<string>('online')
@@ -207,6 +219,7 @@ export function FleetOverview({
             setOverview(ovRes.data)
             setBwPoints(histRes.data.bandwidth24h ?? [])
             setUsers(usersRes.data.response?.users ?? [])
+            setUsersSyncedAt(Date.now())
         } catch (err: unknown) {
             if (!silent) {
                 notifications.show({
@@ -308,6 +321,28 @@ export function FleetOverview({
         }
         return list
     }, [users, userSort])
+
+    const enrichedUsers = useMemo(
+        () =>
+            sortedUsers.map((u) => ({
+                user: u,
+                rel: formatRelativeOnline(u.userTraffic?.onlineAt, usersSyncedAt)
+            })),
+        [sortedUsers, usersSyncedAt]
+    )
+
+    const hasFullUserSnapshot =
+        users.length > 0 && (users.length >= systemInfo.users.totalUsers || users.length < 100)
+
+    const onlineNowCount = hasFullUserSnapshot
+        ? enrichedUsers.filter((item) => item.rel.isNow).length
+        : systemInfo.onlineStats.onlineNow
+
+    const lastDayCount = hasFullUserSnapshot
+        ? enrichedUsers.filter((item) => item.rel.isLastDay).length
+        : systemInfo.onlineStats.lastDay
+
+    const totalUsersCount = hasFullUserSnapshot ? users.length : systemInfo.users.totalUsers
 
     const maxUserTraffic = useMemo(
         () =>
@@ -498,9 +533,9 @@ export function FleetOverview({
                         iconColor="blue"
                         IconComponent={TbUsers}
                         iconVariant="soft"
-                        subtitle={`今日活跃 ${systemInfo.onlineStats.lastDay} 人 · 共 ${systemInfo.users.totalUsers} 人`}
+                        subtitle={`30s 实时在线 · 今日活跃 ${lastDayCount} 人 · 共 ${totalUsersCount} 人`}
                         title="当前在线用户"
-                        value={systemInfo.onlineStats.onlineNow}
+                        value={onlineNowCount}
                     />
                 </Box>
 
@@ -724,7 +759,7 @@ export function FleetOverview({
                                     </Table.Tr>
                                 </Table.Thead>
                                 <Table.Tbody>
-                                    {sortedUsers.map((u) => {
+                                    {enrichedUsers.map(({ user: u, rel }) => {
                                         const used = Number(u.userTraffic?.usedTrafficBytes ?? 0)
                                         const limit = Number(u.trafficLimitBytes ?? 0)
                                         const pct =
@@ -734,7 +769,6 @@ export function FleetOverview({
                                                       100,
                                                       Math.round((used / maxUserTraffic) * 100)
                                                   )
-                                        const rel = formatRelativeOnline(u.userTraffic?.onlineAt)
                                         const isDisabled = u.status === 'DISABLED'
                                         const activeNode = u.userTraffic?.lastConnectedNodeUuid
                                             ? nodeByUuid.get(u.userTraffic.lastConnectedNodeUuid)

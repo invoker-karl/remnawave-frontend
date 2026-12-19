@@ -120,6 +120,15 @@ interface UserHistoryResponse {
     users: UserBandwidthMeta[]
 }
 
+interface NodesUsersUsageResponse {
+    response?: {
+        topUsers?: Array<{
+            total: number
+            username: string
+        }>
+    }
+}
+
 const CHART_MODE_KEY = 'rw_custom_chart_mode'
 const CHART_RANGE_KEY = 'rw_custom_chart_range'
 
@@ -279,6 +288,9 @@ export function FleetOverview({
     const [selectedUserId, setSelectedUserId] = useState<string>('all')
     const [chartLoading, setChartLoading] = useState(false)
     const [users, setUsers] = useState<UserRow[]>([])
+    const [todayUsageByUser, setTodayUsageByUser] = useState<Record<string, number>>({})
+    const [monthUsageByUser, setMonthUsageByUser] = useState<Record<string, number>>({})
+    const [usageLoaded, setUsageLoaded] = useState(false)
     const [usersSyncedAt, setUsersSyncedAt] = useState<number>(() => Date.now())
     const [loading, setLoading] = useState(true)
     const [closingLogs, setClosingLogs] = useState(false)
@@ -319,16 +331,66 @@ export function FleetOverview({
         async (silent = false) => {
             if (!silent) setLoading(true)
             try {
-                const [ovRes, usersRes] = await Promise.all([
+                const [ovRes, usersRes, nodesRes] = await Promise.all([
                     instance.get<OverviewResponse>('/api/custom-logs/monitor/overview'),
                     instance.get<{ response?: { users?: UserRow[] } }>('/api/users', {
                         params: { size: 100 }
                     }),
+                    instance.get<{ response?: Array<{ uuid: string }> }>('/api/nodes'),
                     fetchChart(chartMode, chartRange, true)
                 ])
                 setOverview(ovRes.data)
                 setUsers(usersRes.data.response?.users ?? [])
                 setUsersSyncedAt(Date.now())
+
+                const allNodeUuids = (nodesRes.data.response ?? [])
+                    .map((n) => n.uuid)
+                    .filter(Boolean)
+                const fallbackUuids = (ovRes.data.nodes ?? []).map((n) => n.uuid).filter(Boolean)
+                const targetUuids = allNodeUuids.length > 0 ? allNodeUuids : fallbackUuids
+                if (targetUuids.length > 0) {
+                    try {
+                        const todayUtc = new Date().toISOString().slice(0, 10)
+                        const monthStartUtc = `${todayUtc.slice(0, 7)}-01`
+                        const [todayRes, monthRes] = await Promise.all([
+                            instance.post<NodesUsersUsageResponse>(
+                                '/api/bandwidth-stats/nodes/users',
+                                { nodesUuids: targetUuids },
+                                {
+                                    params: {
+                                        start: todayUtc,
+                                        end: todayUtc,
+                                        topUsersLimit: 100
+                                    }
+                                }
+                            ),
+                            instance.post<NodesUsersUsageResponse>(
+                                '/api/bandwidth-stats/nodes/users',
+                                { nodesUuids: targetUuids },
+                                {
+                                    params: {
+                                        start: monthStartUtc,
+                                        end: todayUtc,
+                                        topUsersLimit: 100
+                                    }
+                                }
+                            )
+                        ])
+                        const todayMap: Record<string, number> = {}
+                        for (const item of todayRes.data.response?.topUsers ?? []) {
+                            todayMap[item.username] = Number(item.total || 0)
+                        }
+                        const monthMap: Record<string, number> = {}
+                        for (const item of monthRes.data.response?.topUsers ?? []) {
+                            monthMap[item.username] = Number(item.total || 0)
+                        }
+                        setTodayUsageByUser(todayMap)
+                        setMonthUsageByUser(monthMap)
+                        setUsageLoaded(true)
+                    } catch {
+                        // keep previous daily/monthly usage on transient failure
+                    }
+                }
             } catch (err: unknown) {
                 if (!silent) {
                     notifications.show({
@@ -480,12 +542,34 @@ export function FleetOverview({
 
     const sortedUsers = useMemo(() => {
         const list = [...users]
-        if (userSort === 'traffic') {
-            list.sort(
-                (a, b) =>
-                    Number(b.userTraffic?.usedTrafficBytes ?? 0) -
-                    Number(a.userTraffic?.usedTrafficBytes ?? 0)
-            )
+        if (userSort === 'today') {
+            list.sort((a, b) => {
+                const da = todayUsageByUser[a.username] ?? 0
+                const db = todayUsageByUser[b.username] ?? 0
+                if (db !== da) return db - da
+                const ma = monthUsageByUser[a.username] ?? 0
+                const mb = monthUsageByUser[b.username] ?? 0
+                if (mb !== ma) return mb - ma
+                const ta = a.userTraffic?.onlineAt ? new Date(a.userTraffic.onlineAt).getTime() : 0
+                const tb = b.userTraffic?.onlineAt ? new Date(b.userTraffic.onlineAt).getTime() : 0
+                return tb - ta
+            })
+        } else if (userSort === 'month') {
+            list.sort((a, b) => {
+                const ma = usageLoaded
+                    ? (monthUsageByUser[a.username] ?? 0)
+                    : Number(a.userTraffic?.usedTrafficBytes ?? 0)
+                const mb = usageLoaded
+                    ? (monthUsageByUser[b.username] ?? 0)
+                    : Number(b.userTraffic?.usedTrafficBytes ?? 0)
+                if (mb !== ma) return mb - ma
+                const ua = Number(a.userTraffic?.usedTrafficBytes ?? 0)
+                const ub = Number(b.userTraffic?.usedTrafficBytes ?? 0)
+                if (ub !== ua) return ub - ua
+                const ta = a.userTraffic?.onlineAt ? new Date(a.userTraffic.onlineAt).getTime() : 0
+                const tb = b.userTraffic?.onlineAt ? new Date(b.userTraffic.onlineAt).getTime() : 0
+                return tb - ta
+            })
         } else if (userSort === 'speed') {
             list.sort((a, b) => {
                 const sa = userRateMap.get(String(a.id))?.bps ?? 0
@@ -503,7 +587,7 @@ export function FleetOverview({
             })
         }
         return list
-    }, [users, userSort, userRateMap])
+    }, [users, userSort, userRateMap, todayUsageByUser, monthUsageByUser, usageLoaded])
 
     const enrichedUsers = useMemo(
         () =>
@@ -527,13 +611,22 @@ export function FleetOverview({
 
     const totalUsersCount = hasFullUserSnapshot ? users.length : systemInfo.users.totalUsers
 
-    const maxUserTraffic = useMemo(
+    const maxTodayTraffic = useMemo(
+        () => Math.max(1, ...users.map((u) => todayUsageByUser[u.username] ?? 0)),
+        [users, todayUsageByUser]
+    )
+
+    const maxMonthTraffic = useMemo(
         () =>
             Math.max(
                 1,
-                ...users.map((u) => Number(u.userTraffic?.usedTrafficBytes ?? 0))
+                ...users.map((u) =>
+                    usageLoaded
+                        ? (monthUsageByUser[u.username] ?? 0)
+                        : Number(u.userTraffic?.usedTrafficBytes ?? 0)
+                )
             ),
-        [users]
+        [users, monthUsageByUser, usageLoaded]
     )
 
     const chartData = useMemo(
@@ -960,7 +1053,8 @@ export function FleetOverview({
                                     data={[
                                         { label: '按活跃', value: 'online' },
                                         { label: '按网速', value: 'speed' },
-                                        { label: '按用量', value: 'traffic' }
+                                        { label: '按今日', value: 'today' },
+                                        { label: '按本月', value: 'month' }
                                     ]}
                                     onChange={setUserSort}
                                     size="xs"
@@ -982,7 +1076,7 @@ export function FleetOverview({
                                 <Table.Thead>
                                     <Table.Tr>
                                         <Table.Th>用户</Table.Th>
-                                        <Table.Th>已用流量</Table.Th>
+                                        <Table.Th>今日 / 本月</Table.Th>
                                         <Table.Th>在用节点</Table.Th>
                                         <Table.Th>最近活跃</Table.Th>
                                         <Table.Th>实时网速</Table.Th>
@@ -993,13 +1087,30 @@ export function FleetOverview({
                                     {enrichedUsers.map(({ user: u, rel }) => {
                                         const used = Number(u.userTraffic?.usedTrafficBytes ?? 0)
                                         const limit = Number(u.trafficLimitBytes ?? 0)
+                                        const todayBytes = todayUsageByUser[u.username] ?? 0
+                                        const monthBytes = usageLoaded
+                                            ? (monthUsageByUser[u.username] ?? 0)
+                                            : used
                                         const pct =
-                                            limit > 0
-                                                ? Math.min(100, Math.round((used / limit) * 100))
-                                                : Math.min(
+                                            userSort === 'today'
+                                                ? Math.min(
                                                       100,
-                                                      Math.round((used / maxUserTraffic) * 100)
+                                                      Math.round((todayBytes / maxTodayTraffic) * 100)
                                                   )
+                                                : limit > 0
+                                                  ? Math.min(100, Math.round((used / limit) * 100))
+                                                  : Math.min(
+                                                        100,
+                                                        Math.round(
+                                                            (monthBytes / maxMonthTraffic) * 100
+                                                        )
+                                                    )
+                                        const barColor =
+                                            userSort === 'today'
+                                                ? 'teal'
+                                                : limit > 0 && pct > 85
+                                                  ? 'red'
+                                                  : 'cyan'
                                         const isDisabled = u.status === 'DISABLED'
                                         const activeNode = u.userTraffic?.lastConnectedNodeUuid
                                             ? nodeByUuid.get(u.userTraffic.lastConnectedNodeUuid)
@@ -1041,25 +1152,46 @@ export function FleetOverview({
                                                         )}
                                                     </Group>
                                                 </Table.Td>
-                                                <Table.Td style={{ minWidth: 110 }}>
-                                                    <Group justify="space-between" gap={6}>
-                                                        <Text ff="monospace" fw={600} size="xs">
-                                                            {formatBytes(used)}
-                                                        </Text>
-                                                        {limit > 0 && (
-                                                            <Text c="dimmed" size="10px">
-                                                                / {formatBytes(limit)}
-                                                            </Text>
-                                                        )}
-                                                    </Group>
-                                                    <Progress
-                                                        color={
-                                                            limit > 0 && pct > 85 ? 'red' : 'cyan'
-                                                        }
-                                                        mt={3}
-                                                        size={4}
-                                                        value={pct}
-                                                    />
+                                                <Table.Td style={{ minWidth: 138 }}>
+                                                    <Tooltip
+                                                        label={`今日 ${formatBytes(todayBytes)} · 本月 ${formatBytes(monthBytes)} · 累计 ${formatBytes(used)}${limit > 0 ? ` / 限额 ${formatBytes(limit)}` : ''}`}
+                                                    >
+                                                        <Box>
+                                                            <Group
+                                                                gap={6}
+                                                                justify="space-between"
+                                                                wrap="nowrap"
+                                                            >
+                                                                <Text
+                                                                    c={
+                                                                        todayBytes > 0
+                                                                            ? undefined
+                                                                            : 'dimmed'
+                                                                    }
+                                                                    ff="monospace"
+                                                                    fw={600}
+                                                                    size="xs"
+                                                                    style={{ whiteSpace: 'nowrap' }}
+                                                                >
+                                                                    {formatBytes(todayBytes)}
+                                                                </Text>
+                                                                <Text
+                                                                    c="dimmed"
+                                                                    ff="monospace"
+                                                                    size="10px"
+                                                                    style={{ whiteSpace: 'nowrap' }}
+                                                                >
+                                                                    月 {formatBytes(monthBytes)}
+                                                                </Text>
+                                                            </Group>
+                                                            <Progress
+                                                                color={barColor}
+                                                                mt={3}
+                                                                size={4}
+                                                                value={pct}
+                                                            />
+                                                        </Box>
+                                                    </Tooltip>
                                                 </Table.Td>
                                                 <Table.Td>
                                                     {activeNode ? (

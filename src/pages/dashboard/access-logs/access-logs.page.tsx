@@ -1,4 +1,5 @@
 import {
+    ActionIcon,
     Alert,
     Badge,
     Button,
@@ -14,6 +15,7 @@ import {
     Table,
     Tabs,
     Text,
+    TextInput,
     Tooltip
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
@@ -27,8 +29,10 @@ import {
     TbPlayerPlay,
     TbPlayerStop,
     TbRefresh,
+    TbSearch,
     TbTerminal2,
-    TbTrash
+    TbTrash,
+    TbX
 } from 'react-icons/tb'
 
 import { instance } from '@shared/api/axios'
@@ -118,6 +122,29 @@ function formatBytes(bytes: number): string {
     return `${bytes} B`
 }
 
+function formatUtcToBeijing(timeUtc: string): string {
+    const m = /^(\d{4})[/-](\d{2})[/-](\d{2})\s+(\d{2}):(\d{2}):(\d{2})/.exec(timeUtc.trim())
+    if (!m) return timeUtc
+    const ms = Date.UTC(
+        Number(m[1]),
+        Number(m[2]) - 1,
+        Number(m[3]),
+        Number(m[4]),
+        Number(m[5]),
+        Number(m[6])
+    )
+    if (!Number.isFinite(ms)) return timeUtc
+    return new Date(ms).toLocaleString('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+    })
+}
+
 export function AccessLogsPage() {
     const [searchParams] = useSearchParams()
     const [statusData, setStatusData] = useState<StatusResponse | null>(null)
@@ -139,37 +166,66 @@ export function AccessLogsPage() {
         if (qUser) setUserFilter(qUser)
     }, [searchParams])
     const [limitFilter, setLimitFilter] = useState<string>('2000')
+    const [keywordInput, setKeywordInput] = useState<string>('')
+    const [keywordFilter, setKeywordFilter] = useState<string>('')
     const [domesticOnly, setDomesticOnly] = useState(false)
     const [autoRefreshSec, setAutoRefreshSec] = useState<string>('15')
     const [showSetup, setShowSetup] = useState(false)
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            setKeywordFilter(keywordInput.trim())
+        }, 300)
+        return () => window.clearTimeout(timer)
+    }, [keywordInput])
 
     const fetchAll = useCallback(
         async (silent = false) => {
             if (!silent) setLoading(true)
             try {
-                const [stRes, sumRes] = await Promise.all([
+                const [stRes, sumRes] = await Promise.allSettled([
                     instance.get<StatusResponse>('/api/custom-logs/status'),
                     instance.get<SummaryResponse>('/api/custom-logs/summary', {
                         params: {
                             nodeUuid: nodeFilter,
                             userId: userFilter,
                             limit: limitFilter,
-                            domesticOnly: domesticOnly ? '1' : '0'
+                            domesticOnly: domesticOnly ? '1' : '0',
+                            ...(keywordFilter ? { q: keywordFilter } : {})
                         }
                     })
                 ])
-                setStatusData(stRes.data)
-                setSummaryData(sumRes.data)
-            } catch (err: unknown) {
+                if (stRes.status === 'fulfilled') {
+                    setStatusData(stRes.value.data)
+                }
+                if (sumRes.status === 'fulfilled') {
+                    setSummaryData(sumRes.value.data)
+                }
                 if (!silent) {
-                    const msg = err instanceof Error ? err.message : '加载排障日志失败'
-                    notifications.show({ color: 'red', title: '加载失败', message: msg })
+                    const errs: string[] = []
+                    if (stRes.status === 'rejected') {
+                        errs.push(
+                            stRes.reason instanceof Error ? stRes.reason.message : '节点状态接口异常'
+                        )
+                    }
+                    if (sumRes.status === 'rejected') {
+                        errs.push(
+                            sumRes.reason instanceof Error ? sumRes.reason.message : '日志汇总接口异常'
+                        )
+                    }
+                    if (errs.length > 0) {
+                        notifications.show({
+                            color: 'orange',
+                            title: '部分数据加载失败',
+                            message: errs.join('；')
+                        })
+                    }
                 }
             } finally {
                 if (!silent) setLoading(false)
             }
         },
-        [nodeFilter, userFilter, limitFilter, domesticOnly]
+        [nodeFilter, userFilter, limitFilter, domesticOnly, keywordFilter]
     )
 
     useEffect(() => {
@@ -364,7 +420,10 @@ export function AccessLogsPage() {
 
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="sm">
                 {nodes.map((node) => {
-                    const lowDisk = node.diskAvailMb !== null && node.diskAvailMb < 500
+                    const lowDisk =
+                        node.diskAvailMb !== null &&
+                        node.diskAvailMb <
+                            (node.diskTotalMb !== null && node.diskTotalMb < 2500 ? 200 : 500)
                     return (
                         <SectionCard.Root dividerOpacity={0.18} gap="xs" key={node.uuid}>
                             <SectionCard.Section>
@@ -502,6 +561,28 @@ export function AccessLogsPage() {
                             value={autoRefreshSec}
                             w={140}
                         />
+                        <TextInput
+                            label="域名 / IP 搜索"
+                            leftSection={<TbSearch size={14} />}
+                            onChange={(e) => setKeywordInput(e.currentTarget.value)}
+                            placeholder="如 bilibili、openai、icloud"
+                            rightSection={
+                                keywordInput ? (
+                                    <ActionIcon
+                                        aria-label="清空搜索"
+                                        color="gray"
+                                        onClick={() => setKeywordInput('')}
+                                        size="xs"
+                                        variant="subtle"
+                                    >
+                                        <TbX size={13} />
+                                    </ActionIcon>
+                                ) : null
+                            }
+                            size="xs"
+                            value={keywordInput}
+                            w={220}
+                        />
                         <Switch
                             checked={domesticOnly}
                             color="orange"
@@ -635,7 +716,7 @@ export function AccessLogsPage() {
                                 <Table highlightOnHover striped verticalSpacing={6}>
                                     <Table.Thead>
                                         <Table.Tr>
-                                            <Table.Th>时间 (UTC)</Table.Th>
+                                            <Table.Th>时间 (北京时间)</Table.Th>
                                             <Table.Th>节点</Table.Th>
                                             <Table.Th>用户</Table.Th>
                                             <Table.Th>目标域名 : 端口</Table.Th>
@@ -647,9 +728,15 @@ export function AccessLogsPage() {
                                         {(summaryData?.recentRecords ?? []).map((r, idx) => (
                                             <Table.Tr key={`${r.timeUtc}-${r.host}-${idx}`}>
                                                 <Table.Td>
-                                                    <Text ff="monospace" size="xs">
-                                                        {r.timeUtc}
-                                                    </Text>
+                                                    <Tooltip label={`UTC: ${r.timeUtc}`}>
+                                                        <Text
+                                                            ff="monospace"
+                                                            size="xs"
+                                                            style={{ whiteSpace: 'nowrap' }}
+                                                        >
+                                                            {formatUtcToBeijing(r.timeUtc)}
+                                                        </Text>
+                                                    </Tooltip>
                                                 </Table.Td>
                                                 <Table.Td>
                                                     <Badge color="indigo" size="xs" variant="light">

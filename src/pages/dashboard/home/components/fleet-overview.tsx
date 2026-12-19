@@ -22,7 +22,7 @@ import {
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { GetBandwidthStatsCommand, GetStatsCommand } from '@remnawave/backend-contract'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
     TbActivityHeartbeat,
@@ -269,6 +269,7 @@ export function FleetOverview({
     onSwitchClassic
 }: FleetOverviewProps) {
     const navigate = useNavigate()
+    const chartSectionRef = useRef<HTMLDivElement>(null)
 
     const [overview, setOverview] = useState<OverviewResponse | null>(null)
     const [bwPoints, setBwPoints] = useState<BandwidthPoint[]>([])
@@ -446,6 +447,37 @@ export function FleetOverview({
         return m
     }, [nodes])
 
+    const userRateMap = useMemo(() => {
+        const m = new Map<string, { bps: number; mbps: number; ts: number }>()
+        const ovRates = overview?.userRates ?? {}
+        for (const [uid, val] of Object.entries(ovRates)) {
+            m.set(uid, val)
+        }
+        const latestHistTs = userHistory?.points?.length
+            ? Number(userHistory.points[userHistory.points.length - 1]?.ts ?? 0)
+            : 0
+        for (const u of userHistory?.users ?? []) {
+            const key = String(u.userId)
+            const existing = m.get(key)
+            if (!existing || (latestHistTs > 0 && latestHistTs >= existing.ts)) {
+                const mbps = Number(u.currentMbps ?? 0)
+                m.set(key, {
+                    bps: Math.round((mbps * 1_000_000) / 8),
+                    mbps,
+                    ts: latestHistTs || existing?.ts || 0
+                })
+            }
+        }
+        return m
+    }, [overview?.userRates, userHistory])
+
+    const focusUserInChart = useCallback((userId: number) => {
+        updateChartMode('users')
+        updateChartRange('5m')
+        setSelectedUserId(String(userId))
+        chartSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }, [])
+
     const sortedUsers = useMemo(() => {
         const list = [...users]
         if (userSort === 'traffic') {
@@ -454,6 +486,15 @@ export function FleetOverview({
                     Number(b.userTraffic?.usedTrafficBytes ?? 0) -
                     Number(a.userTraffic?.usedTrafficBytes ?? 0)
             )
+        } else if (userSort === 'speed') {
+            list.sort((a, b) => {
+                const sa = userRateMap.get(String(a.id))?.bps ?? 0
+                const sb = userRateMap.get(String(b.id))?.bps ?? 0
+                if (sb !== sa) return sb - sa
+                const ta = a.userTraffic?.onlineAt ? new Date(a.userTraffic.onlineAt).getTime() : 0
+                const tb = b.userTraffic?.onlineAt ? new Date(b.userTraffic.onlineAt).getTime() : 0
+                return tb - ta
+            })
         } else {
             list.sort((a, b) => {
                 const ta = a.userTraffic?.onlineAt ? new Date(a.userTraffic.onlineAt).getTime() : 0
@@ -462,7 +503,7 @@ export function FleetOverview({
             })
         }
         return list
-    }, [users, userSort])
+    }, [users, userSort, userRateMap])
 
     const enrichedUsers = useMemo(
         () =>
@@ -494,30 +535,6 @@ export function FleetOverview({
             ),
         [users]
     )
-
-    const userRateMap = useMemo(() => {
-        const m = new Map<string, { bps: number; mbps: number; ts: number }>()
-        const ovRates = overview?.userRates ?? {}
-        for (const [uid, val] of Object.entries(ovRates)) {
-            m.set(uid, val)
-        }
-        const latestHistTs = userHistory?.points?.length
-            ? Number(userHistory.points[userHistory.points.length - 1]?.ts ?? 0)
-            : 0
-        for (const u of userHistory?.users ?? []) {
-            const key = String(u.userId)
-            const existing = m.get(key)
-            if (!existing || (latestHistTs > 0 && latestHistTs >= existing.ts)) {
-                const mbps = Number(u.currentMbps ?? 0)
-                m.set(key, {
-                    bps: Math.round((mbps * 1_000_000) / 8),
-                    mbps,
-                    ts: latestHistTs || existing?.ts || 0
-                })
-            }
-        }
-        return m
-    }, [overview?.userRates, userHistory])
 
     const chartData = useMemo(
         () =>
@@ -942,6 +959,7 @@ export function FleetOverview({
                                 <SegmentedControl
                                     data={[
                                         { label: '按活跃', value: 'online' },
+                                        { label: '按网速', value: 'speed' },
                                         { label: '按用量', value: 'traffic' }
                                     ]}
                                     onChange={setUserSort}
@@ -1095,14 +1113,20 @@ export function FleetOverview({
                                                     )}
                                                 </Table.Td>
                                                 <Table.Td>
-                                                    <Tooltip label="近 15 秒平均速率（含上下行合计）">
+                                                    <Tooltip label="近 15 秒平均速率（含上下行合计），点击定位该成员 5 分钟趋势">
                                                         {rateBps > 0 || rateMbps > 0 ? (
                                                             <Text
                                                                 c={rateMbps >= 1 ? 'cyan' : 'teal'}
                                                                 ff="monospace"
                                                                 fw={600}
+                                                                onClick={() =>
+                                                                    focusUserInChart(u.id)
+                                                                }
                                                                 size="xs"
-                                                                style={{ whiteSpace: 'nowrap' }}
+                                                                style={{
+                                                                    cursor: 'pointer',
+                                                                    whiteSpace: 'nowrap'
+                                                                }}
                                                             >
                                                                 {formatUserSpeed(rateBps, rateMbps)}
                                                             </Text>
@@ -1110,8 +1134,14 @@ export function FleetOverview({
                                                             <Text
                                                                 c="dimmed"
                                                                 ff="monospace"
+                                                                onClick={() =>
+                                                                    focusUserInChart(u.id)
+                                                                }
                                                                 size="xs"
-                                                                style={{ whiteSpace: 'nowrap' }}
+                                                                style={{
+                                                                    cursor: 'pointer',
+                                                                    whiteSpace: 'nowrap'
+                                                                }}
                                                             >
                                                                 0.00 Mbps
                                                             </Text>
@@ -1119,7 +1149,11 @@ export function FleetOverview({
                                                             <Text
                                                                 c="dimmed"
                                                                 ff="monospace"
+                                                                onClick={() =>
+                                                                    focusUserInChart(u.id)
+                                                                }
                                                                 size="xs"
+                                                                style={{ cursor: 'pointer' }}
                                                             >
                                                                 -
                                                             </Text>
@@ -1151,7 +1185,8 @@ export function FleetOverview({
                 </SectionCard.Root>
             </SimpleGrid>
 
-            <SectionCard.Root>
+            <Box ref={chartSectionRef}>
+                <SectionCard.Root>
                 <SectionCard.Section>
                     <Group justify="space-between" mb="xs" wrap="wrap" gap="xs">
                         <Group gap="xs" wrap="wrap">
@@ -1355,6 +1390,7 @@ export function FleetOverview({
                     )}
                 </SectionCard.Section>
             </SectionCard.Root>
+            </Box>
 
             <Modal
                 onClose={() => setHealthNode(null)}

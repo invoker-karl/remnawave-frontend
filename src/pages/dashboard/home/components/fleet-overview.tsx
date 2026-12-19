@@ -88,6 +88,7 @@ interface OverviewResponse {
         totalRxMbps: number
         totalTxMbps: number
     }
+    userRates?: Record<string, { bps: number; mbps: number; ts: number }>
 }
 
 interface BandwidthPoint {
@@ -207,6 +208,12 @@ function formatBytes(bytes: number): string {
     if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`
     if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`
     return `${(bytes / 1024).toFixed(0)} KB`
+}
+
+function formatUserSpeed(bps: number, mbps: number): string {
+    if (mbps >= 0.01) return `${mbps.toFixed(2)} Mbps`
+    if (bps > 0) return `${Math.max(1, Math.round(bps / 1024))} KB/s`
+    return '0.00 Mbps'
 }
 
 function formatDiskMb(mb: number): string {
@@ -487,6 +494,30 @@ export function FleetOverview({
             ),
         [users]
     )
+
+    const userRateMap = useMemo(() => {
+        const m = new Map<string, { bps: number; mbps: number; ts: number }>()
+        const ovRates = overview?.userRates ?? {}
+        for (const [uid, val] of Object.entries(ovRates)) {
+            m.set(uid, val)
+        }
+        const latestHistTs = userHistory?.points?.length
+            ? Number(userHistory.points[userHistory.points.length - 1]?.ts ?? 0)
+            : 0
+        for (const u of userHistory?.users ?? []) {
+            const key = String(u.userId)
+            const existing = m.get(key)
+            if (!existing || (latestHistTs > 0 && latestHistTs >= existing.ts)) {
+                const mbps = Number(u.currentMbps ?? 0)
+                m.set(key, {
+                    bps: Math.round((mbps * 1_000_000) / 8),
+                    mbps,
+                    ts: latestHistTs || existing?.ts || 0
+                })
+            }
+        }
+        return m
+    }, [overview?.userRates, userHistory])
 
     const chartData = useMemo(
         () =>
@@ -936,6 +967,7 @@ export function FleetOverview({
                                         <Table.Th>已用流量</Table.Th>
                                         <Table.Th>在用节点</Table.Th>
                                         <Table.Th>最近活跃</Table.Th>
+                                        <Table.Th>实时网速</Table.Th>
                                         <Table.Th ta="right">排障</Table.Th>
                                     </Table.Tr>
                                 </Table.Thead>
@@ -954,6 +986,9 @@ export function FleetOverview({
                                         const activeNode = u.userTraffic?.lastConnectedNodeUuid
                                             ? nodeByUuid.get(u.userTraffic.lastConnectedNodeUuid)
                                             : undefined
+                                        const rate = userRateMap.get(String(u.id))
+                                        const rateBps = rate?.bps ?? 0
+                                        const rateMbps = rate?.mbps ?? 0
                                         return (
                                             <Table.Tr key={u.id}>
                                                 <Table.Td>
@@ -988,7 +1023,7 @@ export function FleetOverview({
                                                         )}
                                                     </Group>
                                                 </Table.Td>
-                                                <Table.Td style={{ minWidth: 130 }}>
+                                                <Table.Td style={{ minWidth: 110 }}>
                                                     <Group justify="space-between" gap={6}>
                                                         <Text ff="monospace" fw={600} size="xs">
                                                             {formatBytes(used)}
@@ -1058,6 +1093,38 @@ export function FleetOverview({
                                                             {rel.label}
                                                         </Text>
                                                     )}
+                                                </Table.Td>
+                                                <Table.Td>
+                                                    <Tooltip label="近 15 秒平均速率（含上下行合计）">
+                                                        {rateBps > 0 || rateMbps > 0 ? (
+                                                            <Text
+                                                                c={rateMbps >= 1 ? 'cyan' : 'teal'}
+                                                                ff="monospace"
+                                                                fw={600}
+                                                                size="xs"
+                                                                style={{ whiteSpace: 'nowrap' }}
+                                                            >
+                                                                {formatUserSpeed(rateBps, rateMbps)}
+                                                            </Text>
+                                                        ) : rel.isNow ? (
+                                                            <Text
+                                                                c="dimmed"
+                                                                ff="monospace"
+                                                                size="xs"
+                                                                style={{ whiteSpace: 'nowrap' }}
+                                                            >
+                                                                0.00 Mbps
+                                                            </Text>
+                                                        ) : (
+                                                            <Text
+                                                                c="dimmed"
+                                                                ff="monospace"
+                                                                size="xs"
+                                                            >
+                                                                -
+                                                            </Text>
+                                                        )}
+                                                    </Tooltip>
                                                 </Table.Td>
                                                 <Table.Td ta="right">
                                                     <Button

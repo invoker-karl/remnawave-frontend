@@ -96,6 +96,79 @@ interface BandwidthPoint {
     txMbps: number
 }
 
+type ChartMode = 'cluster' | 'users'
+type ChartRange = '1h' | '24h' | '5h' | '5m'
+
+interface UserBandwidthMeta {
+    currentMbps: number
+    key: string
+    peakMbps: number
+    totalBytes: number
+    userId: number
+    username: string
+}
+
+interface UserHistoryResponse {
+    bucketSec: number
+    earliestTs: number | null
+    points: Array<Record<string, number>>
+    range: ChartRange
+    sampleCount: number
+    sampleIntervalSec: number
+    userId: string
+    users: UserBandwidthMeta[]
+}
+
+const CHART_MODE_KEY = 'rw_custom_chart_mode'
+const CHART_RANGE_KEY = 'rw_custom_chart_range'
+
+const RANGE_LABELS: Record<ChartRange, string> = {
+    '5m': '5 分钟',
+    '1h': '1 小时',
+    '5h': '5 小时',
+    '24h': '24 小时'
+}
+
+const USER_SERIES_COLORS = [
+    'cyan.4',
+    'violet.4',
+    'teal.4',
+    'orange.4',
+    'pink.4',
+    'yellow.4',
+    'blue.4',
+    'lime.4'
+]
+
+function readSavedChartMode(): ChartMode {
+    try {
+        const v = window.localStorage.getItem(CHART_MODE_KEY)
+        if (v === 'cluster' || v === 'users') return v
+    } catch {
+        // ignore
+    }
+    return 'cluster'
+}
+
+function readSavedChartRange(): ChartRange {
+    try {
+        const v = window.localStorage.getItem(CHART_RANGE_KEY)
+        if (v === '5m' || v === '1h' || v === '5h' || v === '24h') return v
+    } catch {
+        // ignore
+    }
+    return '24h'
+}
+
+function formatChartTime(ts: number, range: ChartRange): string {
+    return new Date(ts * 1000).toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(range === '5m' ? { second: '2-digit' } : {}),
+        hour12: false
+    })
+}
+
 interface UserRow {
     id: number
     status: string
@@ -192,6 +265,11 @@ export function FleetOverview({
 
     const [overview, setOverview] = useState<OverviewResponse | null>(null)
     const [bwPoints, setBwPoints] = useState<BandwidthPoint[]>([])
+    const [userHistory, setUserHistory] = useState<UserHistoryResponse | null>(null)
+    const [chartMode, setChartMode] = useState<ChartMode>(readSavedChartMode)
+    const [chartRange, setChartRange] = useState<ChartRange>(readSavedChartRange)
+    const [selectedUserId, setSelectedUserId] = useState<string>('all')
+    const [chartLoading, setChartLoading] = useState(false)
     const [users, setUsers] = useState<UserRow[]>([])
     const [usersSyncedAt, setUsersSyncedAt] = useState<number>(() => Date.now())
     const [loading, setLoading] = useState(true)
@@ -203,39 +281,68 @@ export function FleetOverview({
     const [healthError, setHealthError] = useState<string | null>(null)
     const [healthLoading, setHealthLoading] = useState(false)
 
-    const fetchAll = useCallback(async (silent = false) => {
-        if (!silent) setLoading(true)
-        try {
-            const [ovRes, histRes, usersRes] = await Promise.all([
-                instance.get<OverviewResponse>('/api/custom-logs/monitor/overview'),
-                instance.get<{ bandwidth24h: BandwidthPoint[] }>(
-                    '/api/custom-logs/monitor/history',
-                    { params: { nodeUuid: 'all' } }
-                ),
-                instance.get<{ response?: { users?: UserRow[] } }>('/api/users', {
-                    params: { size: 100 }
-                })
-            ])
-            setOverview(ovRes.data)
-            setBwPoints(histRes.data.bandwidth24h ?? [])
-            setUsers(usersRes.data.response?.users ?? [])
-            setUsersSyncedAt(Date.now())
-        } catch (err: unknown) {
-            if (!silent) {
-                notifications.show({
-                    color: 'red',
-                    title: '总控台刷新失败',
-                    message: err instanceof Error ? err.message : '请求异常'
-                })
+    const fetchChart = useCallback(
+        async (mode: ChartMode, range: ChartRange, silent = false) => {
+            if (!silent) setChartLoading(true)
+            try {
+                if (mode === 'cluster') {
+                    const histRes = await instance.get<{ bandwidth24h: BandwidthPoint[] }>(
+                        '/api/custom-logs/monitor/history',
+                        { params: { nodeUuid: 'all', range } }
+                    )
+                    setBwPoints(histRes.data.bandwidth24h ?? [])
+                } else {
+                    const uRes = await instance.get<UserHistoryResponse>(
+                        '/api/custom-logs/monitor/user-history',
+                        { params: { range, userId: 'all' } }
+                    )
+                    setUserHistory(uRes.data)
+                }
+            } catch {
+                // keep previous chart data on transient failure
+            } finally {
+                if (!silent) setChartLoading(false)
             }
-        } finally {
-            if (!silent) setLoading(false)
-        }
-    }, [])
+        },
+        []
+    )
+
+    const fetchAll = useCallback(
+        async (silent = false) => {
+            if (!silent) setLoading(true)
+            try {
+                const [ovRes, usersRes] = await Promise.all([
+                    instance.get<OverviewResponse>('/api/custom-logs/monitor/overview'),
+                    instance.get<{ response?: { users?: UserRow[] } }>('/api/users', {
+                        params: { size: 100 }
+                    }),
+                    fetchChart(chartMode, chartRange, true)
+                ])
+                setOverview(ovRes.data)
+                setUsers(usersRes.data.response?.users ?? [])
+                setUsersSyncedAt(Date.now())
+            } catch (err: unknown) {
+                if (!silent) {
+                    notifications.show({
+                        color: 'red',
+                        title: '总控台刷新失败',
+                        message: err instanceof Error ? err.message : '请求异常'
+                    })
+                }
+            } finally {
+                if (!silent) setLoading(false)
+            }
+        },
+        [chartMode, chartRange, fetchChart]
+    )
 
     useEffect(() => {
         void fetchAll(false)
     }, [fetchAll])
+
+    useEffect(() => {
+        void fetchChart(chartMode, chartRange, false)
+    }, [chartMode, chartRange, fetchChart])
 
     useEffect(() => {
         const timer = window.setInterval(() => {
@@ -245,6 +352,34 @@ export function FleetOverview({
         }, 30000)
         return () => window.clearInterval(timer)
     }, [closingLogs, fetchAll])
+
+    useEffect(() => {
+        if (chartRange !== '5m') return
+        const timer = window.setInterval(() => {
+            if (!document.hidden && !closingLogs) {
+                void fetchChart(chartMode, chartRange, true)
+            }
+        }, 15000)
+        return () => window.clearInterval(timer)
+    }, [chartMode, chartRange, closingLogs, fetchChart])
+
+    const updateChartMode = (mode: ChartMode) => {
+        setChartMode(mode)
+        try {
+            window.localStorage.setItem(CHART_MODE_KEY, mode)
+        } catch {
+            // ignore
+        }
+    }
+
+    const updateChartRange = (range: ChartRange) => {
+        setChartRange(range)
+        try {
+            window.localStorage.setItem(CHART_RANGE_KEY, range)
+        } catch {
+            // ignore
+        }
+    }
 
     const handleCloseAllLogs = async () => {
         setClosingLogs(true)
@@ -356,11 +491,11 @@ export function FleetOverview({
     const chartData = useMemo(
         () =>
             bwPoints.map((p) => ({
-                time: formatShortTime(p.ts),
+                time: formatChartTime(p.ts, chartRange),
                 rxMbps: p.rxMbps,
                 txMbps: p.txMbps
             })),
-        [bwPoints]
+        [bwPoints, chartRange]
     )
 
     const peakRx = useMemo(
@@ -370,6 +505,52 @@ export function FleetOverview({
     const peakTx = useMemo(
         () => (bwPoints.length ? Math.max(...bwPoints.map((p) => p.txMbps)) : 0),
         [bwPoints]
+    )
+
+    const userSeriesList = useMemo(() => {
+        const list = userHistory?.users ?? []
+        return list.map((u, idx) => ({
+            ...u,
+            color: USER_SERIES_COLORS[idx % USER_SERIES_COLORS.length]
+        }))
+    }, [userHistory])
+
+    const selectedUserMeta = useMemo(
+        () =>
+            selectedUserId === 'all'
+                ? null
+                : userSeriesList.find((u) => String(u.userId) === selectedUserId) ?? null,
+        [selectedUserId, userSeriesList]
+    )
+
+    const userChartData = useMemo(
+        () =>
+            (userHistory?.points ?? []).map((pt) => ({
+                ...pt,
+                time: formatChartTime(Number(pt.ts ?? 0), chartRange)
+            })),
+        [chartRange, userHistory]
+    )
+
+    const visibleUserSeries = useMemo(
+        () =>
+            selectedUserId === 'all'
+                ? userSeriesList
+                : userSeriesList.filter((u) => String(u.userId) === selectedUserId),
+        [selectedUserId, userSeriesList]
+    )
+
+    const userWindowTotalBytes = useMemo(
+        () => visibleUserSeries.reduce((acc, u) => acc + (u.totalBytes || 0), 0),
+        [visibleUserSeries]
+    )
+
+    const userPeakMbps = useMemo(
+        () =>
+            visibleUserSeries.length
+                ? Math.max(...visibleUserSeries.map((u) => u.peakMbps || 0))
+                : 0,
+        [visibleUserSeries]
     )
 
     const lastCollectStr = overview?.lastCollectAt
@@ -905,30 +1086,169 @@ export function FleetOverview({
 
             <SectionCard.Root>
                 <SectionCard.Section>
-                    <Group justify="space-between" mb="xs" wrap="wrap">
+                    <Group justify="space-between" mb="xs" wrap="wrap" gap="xs">
                         <Group gap="xs" wrap="wrap">
                             <Text fw={600} size="sm">
-                                24 小时集群带宽趋势（Mbps）
+                                {RANGE_LABELS[chartRange]}
+                                {chartMode === 'cluster'
+                                    ? '集群带宽趋势'
+                                    : selectedUserMeta
+                                      ? ` · ${selectedUserMeta.username} 带宽趋势`
+                                      : '成员带宽对比'}
+                                （Mbps）
                             </Text>
-                            <Badge color="cyan" size="xs" variant="light">
-                                下行峰值 {peakRx.toFixed(2)} Mbps
-                            </Badge>
-                            <Badge color="violet" size="xs" variant="light">
-                                上行峰值 {peakTx.toFixed(2)} Mbps
-                            </Badge>
+                            {chartMode === 'cluster' ? (
+                                <>
+                                    <Badge color="cyan" size="xs" variant="light">
+                                        下行峰值 {peakRx.toFixed(2)} Mbps
+                                    </Badge>
+                                    <Badge color="violet" size="xs" variant="light">
+                                        上行峰值 {peakTx.toFixed(2)} Mbps
+                                    </Badge>
+                                </>
+                            ) : (
+                                <>
+                                    <Badge color="cyan" size="xs" variant="light">
+                                        区间合计 {formatBytes(userWindowTotalBytes)}
+                                    </Badge>
+                                    <Badge color="violet" size="xs" variant="light">
+                                        峰值 {userPeakMbps.toFixed(2)} Mbps
+                                    </Badge>
+                                </>
+                            )}
+                            {chartLoading && <Loader size={12} />}
                         </Group>
-                        <Anchor
-                            onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.SERVER_MONITOR)}
-                            size="xs"
-                        >
-                            查看 14 天统计 →
-                        </Anchor>
+
+                        <Group gap="xs" wrap="wrap">
+                            <SegmentedControl
+                                data={[
+                                    { label: '按集群', value: 'cluster' },
+                                    { label: '按成员', value: 'users' }
+                                ]}
+                                onChange={(v) => {
+                                    if (v === 'cluster' || v === 'users') {
+                                        updateChartMode(v)
+                                    }
+                                }}
+                                size="xs"
+                                value={chartMode}
+                            />
+                            <SegmentedControl
+                                data={[
+                                    { label: '5分钟', value: '5m' },
+                                    { label: '1小时', value: '1h' },
+                                    { label: '5小时', value: '5h' },
+                                    { label: '24小时', value: '24h' }
+                                ]}
+                                onChange={(v) => {
+                                    if (v === '5m' || v === '1h' || v === '5h' || v === '24h') {
+                                        updateChartRange(v)
+                                    }
+                                }}
+                                size="xs"
+                                value={chartRange}
+                            />
+                            <Anchor
+                                onClick={() => navigate(ROUTES.DASHBOARD.TOOLS.SERVER_MONITOR)}
+                                size="xs"
+                            >
+                                查看 14 天统计 →
+                            </Anchor>
+                        </Group>
                     </Group>
 
-                    {chartData.length === 0 ? (
-                        <Stack align="center" h={205} justify="center">
+                    {chartMode === 'users' && userSeriesList.length > 0 && (
+                        <Group gap={6} mb="xs" wrap="wrap">
+                            <Badge
+                                color={selectedUserId === 'all' ? 'teal' : 'gray'}
+                                onClick={() => setSelectedUserId('all')}
+                                size="sm"
+                                style={{ cursor: 'pointer', textTransform: 'none' }}
+                                variant={selectedUserId === 'all' ? 'filled' : 'outline'}
+                            >
+                                全部成员
+                            </Badge>
+                            {userSeriesList.map((u) => {
+                                const isActive = selectedUserId === String(u.userId)
+                                const colorName = u.color.split('.')[0]
+                                return (
+                                    <Badge
+                                        color={colorName}
+                                        key={u.userId}
+                                        leftSection={
+                                            <span
+                                                style={{
+                                                    display: 'inline-block',
+                                                    width: 7,
+                                                    height: 7,
+                                                    borderRadius: '50%',
+                                                    backgroundColor: `var(--mantine-color-${colorName}-4)`
+                                                }}
+                                            />
+                                        }
+                                        onClick={() =>
+                                            setSelectedUserId((prev) =>
+                                                prev === String(u.userId)
+                                                    ? 'all'
+                                                    : String(u.userId)
+                                            )
+                                        }
+                                        size="sm"
+                                        style={{ cursor: 'pointer', textTransform: 'none' }}
+                                        variant={isActive ? 'filled' : 'light'}
+                                    >
+                                        {u.username} · {formatBytes(u.totalBytes)}
+                                    </Badge>
+                                )
+                            })}
+                        </Group>
+                    )}
+
+                    {chartMode === 'cluster' ? (
+                        chartData.length === 0 ? (
+                            <Stack align="center" h={205} justify="center">
+                                <Text c="dimmed" size="xs">
+                                    暂无{RANGE_LABELS[chartRange]}带宽采样数据
+                                </Text>
+                            </Stack>
+                        ) : (
+                            <AreaChart
+                                areaChartProps={{
+                                    margin: { bottom: 6, left: 0, right: 12, top: 8 }
+                                }}
+                                curveType="monotone"
+                                data={chartData}
+                                dataKey="time"
+                                fillOpacity={0.25}
+                                gridAxis="x"
+                                h={205}
+                                series={[
+                                    { name: 'rxMbps', label: '下行 (Mbps)', color: 'cyan.5' },
+                                    { name: 'txMbps', label: '上行 (Mbps)', color: 'violet.5' }
+                                ]}
+                                strokeDasharray="3 3"
+                                strokeWidth={2}
+                                tickLine="none"
+                                tooltipAnimationDuration={120}
+                                valueFormatter={(v) => `${Number(v).toFixed(2)} Mbps`}
+                                withDots={chartData.length <= 2}
+                                withGradient
+                                xAxisProps={{
+                                    dy: 6,
+                                    minTickGap: 36,
+                                    tick: { fill: '#94a3b8', fontSize: 11 }
+                                }}
+                                yAxisProps={{
+                                    tick: { fill: '#94a3b8', fontSize: 11 },
+                                    tickFormatter: (v: number) => Number(v).toFixed(1),
+                                    width: 42
+                                }}
+                            />
+                        )
+                    ) : userChartData.length < 2 ? (
+                        <Stack align="center" gap={4} h={205} justify="center">
                             <Text c="dimmed" size="xs">
-                                暂无 24 小时带宽采样数据
+                                按成员每 {userHistory?.sampleIntervalSec ?? 15} 秒采集一次，正在积累首组曲线点，约 30 秒后自动展示…
                             </Text>
                         </Stack>
                     ) : (
@@ -937,21 +1257,22 @@ export function FleetOverview({
                                 margin: { bottom: 6, left: 0, right: 12, top: 8 }
                             }}
                             curveType="monotone"
-                            data={chartData}
+                            data={userChartData}
                             dataKey="time"
-                            fillOpacity={0.25}
+                            fillOpacity={selectedUserId === 'all' ? 0.14 : 0.25}
                             gridAxis="x"
                             h={205}
-                            series={[
-                                { name: 'rxMbps', label: '下行 (Mbps)', color: 'cyan.5' },
-                                { name: 'txMbps', label: '上行 (Mbps)', color: 'violet.5' }
-                            ]}
+                            series={visibleUserSeries.map((u) => ({
+                                name: u.key,
+                                label: `${u.username} (Mbps)`,
+                                color: u.color
+                            }))}
                             strokeDasharray="3 3"
                             strokeWidth={2}
                             tickLine="none"
                             tooltipAnimationDuration={120}
                             valueFormatter={(v) => `${Number(v).toFixed(2)} Mbps`}
-                            withDots={chartData.length <= 2}
+                            withDots={userChartData.length <= 2}
                             withGradient
                             xAxisProps={{
                                 dy: 6,

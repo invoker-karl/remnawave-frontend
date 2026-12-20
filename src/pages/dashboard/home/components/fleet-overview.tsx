@@ -10,6 +10,7 @@ import {
     Group,
     Loader,
     Modal,
+    NumberInput,
     Progress,
     ScrollArea,
     SegmentedControl,
@@ -46,6 +47,25 @@ import { SectionCard } from '@shared/ui/section-card'
 
 import classes from './fleet-overview.module.css'
 
+interface VpsQuotaInfo {
+    cycleStart: string
+    direction: 'both' | 'rx' | 'tx'
+    directionLabel: string
+    editable: boolean
+    error: string
+    limitGib: number
+    offsetCycle: string
+    offsetGib: number
+    rawTs: string
+    remainingGib: number | null
+    resetDay: number
+    source: 'aliyun_cdt' | 'nic' | 'vnstat'
+    sourceLabel: string
+    sourceType: string
+    usedGib: number
+    usedPct: number
+}
+
 interface MonitorNode {
     address: string
     containerRestarts: number
@@ -72,6 +92,7 @@ interface MonitorNode {
     todayTxBytes: number
     txMbps: number
     uuid: string
+    vpsQuota?: VpsQuotaInfo
 }
 
 interface OverviewResponse {
@@ -225,6 +246,13 @@ function formatUserSpeed(bps: number, mbps: number): string {
     return '0.00 Mbps'
 }
 
+function formatGib(gib: number): string {
+    if (Math.abs(gib) >= 1024) return `${(gib / 1024).toFixed(2)} TiB`
+    if (Math.abs(gib) >= 100) return `${gib.toFixed(0)} GiB`
+    if (Math.abs(gib) >= 10) return `${gib.toFixed(1)} GiB`
+    return `${gib.toFixed(2)} GiB`
+}
+
 function formatDiskMb(mb: number): string {
     if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`
     return `${mb} MB`
@@ -300,6 +328,51 @@ export function FleetOverview({
     const [healthData, setHealthData] = useState<NodeHealthResponse | null>(null)
     const [healthError, setHealthError] = useState<string | null>(null)
     const [healthLoading, setHealthLoading] = useState(false)
+
+    const [quotaNode, setQuotaNode] = useState<MonitorNode | null>(null)
+    const [quotaLimit, setQuotaLimit] = useState<number>(0)
+    const [quotaDir, setQuotaDir] = useState<'both' | 'rx' | 'tx'>('both')
+    const [quotaResetDay, setQuotaResetDay] = useState<number>(1)
+    const [quotaOffset, setQuotaOffset] = useState<number>(0)
+    const [quotaSaving, setQuotaSaving] = useState(false)
+
+    const openQuotaModal = (node: MonitorNode) => {
+        const q = node.vpsQuota
+        setQuotaNode(node)
+        setQuotaLimit(q?.limitGib ?? 0)
+        setQuotaDir(q?.direction ?? 'both')
+        setQuotaResetDay(q?.resetDay ?? 1)
+        setQuotaOffset(q?.offsetGib ?? 0)
+    }
+
+    const handleSaveQuota = async () => {
+        if (!quotaNode) return
+        setQuotaSaving(true)
+        try {
+            await instance.post('/api/custom-logs/monitor/node-quota', {
+                nodeUuid: quotaNode.uuid,
+                limitGib: Number(quotaLimit) || 0,
+                direction: quotaDir,
+                resetDay: Math.max(1, Math.min(28, Number(quotaResetDay) || 1)),
+                offsetGib: Number(quotaOffset) || 0
+            })
+            notifications.show({
+                color: 'teal',
+                title: '已更新 VPS 流量配额',
+                message: `${quotaNode.name} 配额与校准已保存并重新采集`
+            })
+            setQuotaNode(null)
+            void fetchAll(true)
+        } catch (err: unknown) {
+            notifications.show({
+                color: 'red',
+                title: '保存配额失败',
+                message: err instanceof Error ? err.message : '请求异常'
+            })
+        } finally {
+            setQuotaSaving(false)
+        }
+    }
 
     const fetchChart = useCallback(
         async (mode: ChartMode, range: ChartRange, silent = false) => {
@@ -915,6 +988,7 @@ export function FleetOverview({
                                         <Table.Th>节点</Table.Th>
                                         <Table.Th>CPU / 内存</Table.Th>
                                         <Table.Th>磁盘余量</Table.Th>
+                                        <Table.Th>VPS 余量</Table.Th>
                                         <Table.Th>实时网速</Table.Th>
                                         <Table.Th ta="right">操作</Table.Th>
                                     </Table.Tr>
@@ -1001,6 +1075,130 @@ export function FleetOverview({
                                                         -
                                                     </Text>
                                                 )}
+                                            </Table.Td>
+                                            <Table.Td style={{ minWidth: 126 }}>
+                                                {(() => {
+                                                    const q = node.vpsQuota
+                                                    if (!q) {
+                                                        return (
+                                                            <Text c="dimmed" size="xs">
+                                                                -
+                                                            </Text>
+                                                        )
+                                                    }
+                                                    const srcTag =
+                                                        q.source === 'aliyun_cdt'
+                                                            ? 'CDT'
+                                                            : q.source === 'vnstat'
+                                                              ? 'vnStat'
+                                                              : '网卡'
+                                                    const barColor =
+                                                        q.usedPct >= 85
+                                                            ? 'red'
+                                                            : q.usedPct >= 70
+                                                              ? 'orange'
+                                                              : 'teal'
+                                                    const tip =
+                                                        q.source === 'aliyun_cdt'
+                                                            ? `阿里云官方 CDT 当月已用 ${q.usedGib.toFixed(2)} GiB / 自动停机阈值 ${q.limitGib.toFixed(0)} GiB · 距停机剩余 ${(q.remainingGib ?? 0).toFixed(2)} GiB${q.rawTs ? `（${q.rawTs}）` : ''}`
+                                                            : q.limitGib > 0
+                                                              ? `本周期（${q.cycleStart} 起 · 每月 ${q.resetDay} 日重置 · ${q.directionLabel}）已用 ${q.usedGib.toFixed(2)} GiB / 总额 ${q.limitGib.toFixed(0)} GiB · 剩余 ${(q.remainingGib ?? 0).toFixed(2)} GiB（${q.sourceLabel}，点击校准/修改）`
+                                                              : `本周期已用 ${q.usedGib.toFixed(2)} GiB（${q.sourceLabel}，点击设置月流量配额）`
+                                                    return (
+                                                        <Tooltip label={tip} multiline w={280}>
+                                                            <Box
+                                                                onClick={() => openQuotaModal(node)}
+                                                                style={{ cursor: 'pointer' }}
+                                                            >
+                                                                {q.limitGib > 0 ? (
+                                                                    <>
+                                                                        <Group
+                                                                            gap={6}
+                                                                            justify="space-between"
+                                                                            wrap="nowrap"
+                                                                        >
+                                                                            <Text
+                                                                                c={
+                                                                                    (q.remainingGib ??
+                                                                                        0) <= 0
+                                                                                        ? 'red'
+                                                                                        : barColor ===
+                                                                                            'orange'
+                                                                                          ? 'orange'
+                                                                                          : barColor ===
+                                                                                              'red'
+                                                                                            ? 'red'
+                                                                                            : 'teal'
+                                                                                }
+                                                                                ff="monospace"
+                                                                                fw={600}
+                                                                                size="xs"
+                                                                                style={{
+                                                                                    whiteSpace:
+                                                                                        'nowrap'
+                                                                                }}
+                                                                            >
+                                                                                {(q.remainingGib ??
+                                                                                    0) <= 0
+                                                                                    ? '已超额'
+                                                                                    : `剩 ${formatGib(q.remainingGib ?? 0)}`}
+                                                                            </Text>
+                                                                            <Text
+                                                                                c="dimmed"
+                                                                                size="10px"
+                                                                                style={{
+                                                                                    whiteSpace:
+                                                                                        'nowrap'
+                                                                                }}
+                                                                            >
+                                                                                {srcTag}
+                                                                            </Text>
+                                                                        </Group>
+                                                                        <Progress
+                                                                            color={barColor}
+                                                                            mt={3}
+                                                                            size={4}
+                                                                            value={Math.min(
+                                                                                100,
+                                                                                Math.max(
+                                                                                    0,
+                                                                                    q.usedPct
+                                                                                )
+                                                                            )}
+                                                                        />
+                                                                    </>
+                                                                ) : (
+                                                                    <Group
+                                                                        gap={6}
+                                                                        justify="space-between"
+                                                                        wrap="nowrap"
+                                                                    >
+                                                                        <Text
+                                                                            c="dimmed"
+                                                                            ff="monospace"
+                                                                            size="xs"
+                                                                            style={{
+                                                                                whiteSpace: 'nowrap'
+                                                                            }}
+                                                                        >
+                                                                            已用{' '}
+                                                                            {formatGib(q.usedGib)}
+                                                                        </Text>
+                                                                        <Text
+                                                                            c="blue"
+                                                                            size="10px"
+                                                                            style={{
+                                                                                whiteSpace: 'nowrap'
+                                                                            }}
+                                                                        >
+                                                                            设配额
+                                                                        </Text>
+                                                                    </Group>
+                                                                )}
+                                                            </Box>
+                                                        </Tooltip>
+                                                    )
+                                                })()}
                                             </Table.Td>
                                             <Table.Td>
                                                 <Group gap={6} wrap="nowrap">
@@ -1654,6 +1852,125 @@ export function FleetOverview({
                         )
                     )}
                 </Stack>
+            </Modal>
+
+            <Modal
+                onClose={() => setQuotaNode(null)}
+                opened={Boolean(quotaNode)}
+                size="md"
+                title={quotaNode ? `VPS 流量配额 · ${quotaNode.name}` : 'VPS 流量配额'}
+            >
+                {quotaNode?.vpsQuota?.source === 'aliyun_cdt' ? (
+                    <Stack gap="sm">
+                        <Alert color="cyan" variant="light">
+                            <Text size="xs">
+                                {quotaNode.name} 自动每 5 分钟从 Netcup 的阿里云 CDT 守卫只读同步（不触发任何停机动作）。
+                            </Text>
+                        </Alert>
+                        <SimpleGrid cols={3} spacing="xs">
+                            <SectionCard.Root>
+                                <SectionCard.Section>
+                                    <Text c="dimmed" size="xs">
+                                        当月已用
+                                    </Text>
+                                    <Text ff="monospace" fw={700} mt={4} size="sm">
+                                        {quotaNode.vpsQuota.usedGib.toFixed(2)} GiB
+                                    </Text>
+                                </SectionCard.Section>
+                            </SectionCard.Root>
+                            <SectionCard.Root>
+                                <SectionCard.Section>
+                                    <Text c="dimmed" size="xs">
+                                        停机阈值
+                                    </Text>
+                                    <Text ff="monospace" fw={700} mt={4} size="sm">
+                                        {quotaNode.vpsQuota.limitGib.toFixed(0)} GiB
+                                    </Text>
+                                </SectionCard.Section>
+                            </SectionCard.Root>
+                            <SectionCard.Root>
+                                <SectionCard.Section>
+                                    <Text c="dimmed" size="xs">
+                                        距停机剩余
+                                    </Text>
+                                    <Text c="teal" ff="monospace" fw={700} mt={4} size="sm">
+                                        {(quotaNode.vpsQuota.remainingGib ?? 0).toFixed(2)} GiB
+                                    </Text>
+                                </SectionCard.Section>
+                            </SectionCard.Root>
+                        </SimpleGrid>
+                        <Text c="dimmed" size="xs">
+                            数据时间：{quotaNode.vpsQuota.rawTs || '-'}（注：剩余指距离自动停机保护线，非免费额度全部余量）
+                        </Text>
+                    </Stack>
+                ) : (
+                    <Stack gap="sm">
+                        <Text c="dimmed" size="xs">
+                            数据来源：{quotaNode?.vpsQuota?.sourceLabel ?? '-'} · 当前周期起点：
+                            {quotaNode?.vpsQuota?.cycleStart ?? '-'} · 当前已计入：
+                            {(quotaNode?.vpsQuota?.usedGib ?? 0).toFixed(2)} GiB
+                        </Text>
+                        <NumberInput
+                            description="填 0 表示未设限额（仅显示已用）"
+                            label="月流量总额（GiB）"
+                            max={100000}
+                            min={0}
+                            onChange={(v) => setQuotaLimit(Number(v) || 0)}
+                            value={quotaLimit}
+                        />
+                        <Stack gap={4}>
+                            <Text fw={500} size="sm">
+                                计费方向
+                            </Text>
+                            <SegmentedControl
+                                data={[
+                                    { label: '双向合计', value: 'both' },
+                                    { label: '仅出站 (TX)', value: 'tx' },
+                                    { label: '仅入站 (RX)', value: 'rx' }
+                                ]}
+                                onChange={(v) => {
+                                    if (v === 'both' || v === 'tx' || v === 'rx') setQuotaDir(v)
+                                }}
+                                size="xs"
+                                value={quotaDir}
+                            />
+                        </Stack>
+                        <NumberInput
+                            description="范围 1–28（跨月自动重置）"
+                            label="每月账单重置日"
+                            max={28}
+                            min={1}
+                            onChange={(v) => setQuotaResetDay(Number(v) || 1)}
+                            value={quotaResetDay}
+                        />
+                        <NumberInput
+                            description="若与商家后台差额固定，可填写本周期补差 GiB（下个周期自动归零）"
+                            label="本周期校准偏移（GiB）"
+                            max={100000}
+                            min={-10000}
+                            onChange={(v) => setQuotaOffset(Number(v) || 0)}
+                            value={quotaOffset}
+                        />
+                        <Group justify="flex-end" mt="xs">
+                            <Button
+                                color="gray"
+                                onClick={() => setQuotaNode(null)}
+                                size="xs"
+                                variant="subtle"
+                            >
+                                取消
+                            </Button>
+                            <Button
+                                color="teal"
+                                loading={quotaSaving}
+                                onClick={handleSaveQuota}
+                                size="xs"
+                            >
+                                保存并刷新
+                            </Button>
+                        </Group>
+                    </Stack>
+                )}
             </Modal>
         </Stack>
     )
